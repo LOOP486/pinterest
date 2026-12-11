@@ -1,0 +1,2382 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Moodboard Workbench · 参考图工作台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='10' fill='%237c6af7'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* ─────────────────────────────────────────────────────────────
+     Design Tokens (Dark only — Light theme arrives in Module 5)
+     ───────────────────────────────────────────────────────────── */
+  :root {
+    color-scheme: dark;
+
+    /* Surfaces */
+    --surface-page: #0d0d0f;
+    --surface-0:    #111114;
+    --surface-1:    #18181d;
+    --surface-2:    #1f1f26;
+    --surface-3:    #26262f;
+
+    /* Borders */
+    --border:        rgba(255,255,255,0.07);
+    --border-strong: rgba(255,255,255,0.14);
+
+    /* Text */
+    --text-primary:   #f0f0f2;
+    --text-secondary: #8a8a96;
+    --text-muted:     #52525c;
+
+    /* Semantic */
+    --accent:     #7c6af7;
+    --accent-dim: rgba(124,106,247,0.15);
+    --saved:      #f97316;
+    --danger:     #ef4444;
+    --success:    #22c55e;
+
+    /* Type */
+    --font-sans: 'DM Sans', -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font-mono: 'DM Mono', 'Fira Code', ui-monospace, monospace;
+
+    --text-2xs: 10px;
+    --text-xs:  11px;
+    --text-sm:  12px;
+    --text-md:  13px;
+    --text-lg:  15px;
+    --text-xl:  18px;
+
+    --fw-regular:  400;
+    --fw-medium:   500;
+    --fw-semibold: 600;
+
+    /* Spacing */
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-6: 24px;
+    --sp-8: 32px;
+
+    /* Radius */
+    --radius-sm:   4px;
+    --radius-md:   6px;
+    --radius-lg:   8px;
+    --radius-xl:   12px;
+    --radius-pill: 100px;
+
+    /* Z-index */
+    --z-overlay: 10;
+    --z-toolbar: 20;
+    --z-topbar:  30;
+    --z-toast:   50;
+    --z-modal:  100;
+
+    /* Layout heights */
+    --h-topbar:  48px;
+    --h-keyword: 44px;
+    --h-toolbar: 40px;
+  }
+
+  /* ─────────────────────────────────────────────────────────────
+     Light theme — overrides same token names, everything else inherited
+     ───────────────────────────────────────────────────────────── */
+  [data-theme="light"] {
+    color-scheme: light;
+
+    --surface-page: #f7f7fa;
+    --surface-0:    #ffffff;
+    --surface-1:    #f7f7fb;
+    --surface-2:    #eff1f6;
+    --surface-3:    #e6e9f1;
+
+    --border:        rgba(15,23,42,0.08);
+    --border-strong: rgba(15,23,42,0.14);
+
+    --text-primary:   #111114;
+    --text-secondary: #4f5565;
+    --text-muted:     #8e95a5;
+
+    --accent-dim: rgba(124,106,247,0.12);
+  }
+
+  /* ─────────────────────────────────────────────────────────────
+     Shift mode — global state class on .app
+     ───────────────────────────────────────────────────────────── */
+  .app.shift-mode { cursor: crosshair; }
+  .app.shift-mode .topbar { border-bottom: 2px solid var(--danger); }
+  .app.shift-mode .card-btn--discard {
+    color: var(--danger);
+    background: rgba(239,68,68,.15);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    background: var(--surface-page);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: var(--text-md);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--border-strong); }
+
+  /* ─────────────────────────────────────────────────────────────
+     Layout shell — 4 zones
+     ───────────────────────────────────────────────────────────── */
+  .app {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+
+  /* ─── ① Topbar ─── */
+  .topbar {
+    height: var(--h-topbar);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    padding: 0 var(--sp-6);
+    background: var(--surface-1);
+    border-bottom: 1px solid var(--border);
+    z-index: var(--z-topbar);
+  }
+  .topbar__logo {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    user-select: none;
+    background: transparent;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    transition: color 120ms ease;
+  }
+  .topbar__logo:hover { color: var(--text-primary); }
+  .topbar__logo-mark {
+    width: 18px; height: 18px;
+    border-radius: var(--radius-sm);
+    background: linear-gradient(135deg, var(--accent), #5b48d1);
+  }
+
+  .search-root {
+    flex: 1;
+    max-width: 720px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: 0 var(--sp-3);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    transition: border-color 120ms, background 120ms;
+  }
+  .search-root:focus-within {
+    border-color: var(--border-strong);
+    background: var(--surface-3);
+  }
+  .search-root__input {
+    flex: 1;
+    height: 100%;
+    background: transparent;
+    border: 0;
+    outline: 0;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: var(--text-md);
+  }
+  .search-root__input::placeholder { color: var(--text-muted); }
+  .search-root__kbd {
+    font-family: var(--font-mono);
+    font-size: var(--text-2xs);
+    color: var(--text-muted);
+    background: var(--surface-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 1px 5px;
+    user-select: none;
+  }
+  .search-btn {
+    height: 28px;
+    padding: 0 var(--sp-3);
+    background: var(--accent);
+    color: #fff;
+    border: 0;
+    border-radius: var(--radius-md);
+    font-family: inherit;
+    font-size: var(--text-sm);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
+    transition: background 120ms;
+  }
+  .search-btn:hover:not(:disabled) { background: #6b5ae0; }
+  .search-btn:disabled { opacity: 0.5; cursor: wait; }
+
+  .topbar__actions {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    margin-left: auto;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--text-sm);
+    cursor: default;
+    user-select: none;
+  }
+  .chip--saved { color: var(--saved); border-color: rgba(249,115,22,0.25); }
+  .chip--status { color: var(--text-secondary); border-color: var(--border); cursor: pointer; }
+  .chip--status:disabled { opacity: .72; cursor: wait; }
+  .chip--status-ok { color: var(--success); border-color: rgba(34,197,94,0.28); }
+  .chip--status-warn { color: var(--danger); border-color: rgba(239,68,68,0.28); }
+  .chip--status-info { color: var(--accent); border-color: rgba(124,106,247,0.28); }
+  .chip__count {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    font-weight: var(--fw-medium);
+  }
+  .icon-btn {
+    width: 28px; height: 28px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    color: var(--text-secondary);
+    font-size: 14px;
+    cursor: pointer;
+    transition: background 120ms, color 120ms, border-color 120ms;
+  }
+  .icon-btn:hover { background: var(--surface-3); color: var(--text-primary); border-color: var(--border-strong); }
+
+  /* ─── ② Keyword Bar (.kw-tag pills, collapsible) ─── */
+  .keyword-bar {
+    min-height: var(--h-keyword);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    padding: var(--sp-2) var(--sp-6);
+    background: var(--surface-1);
+    border-bottom: 1px solid var(--border);
+    overflow: hidden;
+    transition: min-height 180ms ease, padding 180ms ease;
+  }
+  .keyword-bar.collapsed {
+    min-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    border-bottom-color: transparent;
+  }
+  .keyword-bar.collapsed .keyword-bar__label,
+  .keyword-bar.collapsed .keyword-bar__tags { display: none; }
+  .keyword-bar__label {
+    font-family: var(--font-mono);
+    font-size: var(--text-2xs);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    white-space: nowrap;
+    user-select: none;
+  }
+  .keyword-bar__tags {
+    flex: 1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    overflow: hidden;
+  }
+  .keyword-bar__tags:empty::after {
+    content: "搜索后将显示 AI 扩展关键词";
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+  }
+  .kw-tag {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    border-radius: var(--radius-pill);
+    cursor: default;
+    user-select: none;
+    transition: background 120ms, color 120ms, border-color 120ms;
+  }
+  .kw-tag:hover {
+    background: var(--surface-3);
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+  .keyword-bar__collapse {
+    flex-shrink: 0;
+    transition: transform 180ms ease;
+  }
+  .keyword-bar.collapsed .keyword-bar__collapse { transform: rotate(180deg); }
+
+  /* ─── ③ Toolbar Strip — grouped, with bottom 2px progress ─── */
+  .toolbar {
+    height: var(--h-toolbar);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: 0 var(--sp-6);
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    position: relative;
+    z-index: var(--z-toolbar);
+  }
+  .toolbar__group {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+  }
+  .toolbar__sep {
+    width: 1px;
+    height: 16px;
+    background: var(--border);
+    margin: 0 var(--sp-2);
+    flex-shrink: 0;
+  }
+  .toolbar__spacer { flex: 1; }
+  .toolbar__group--external {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  /* Tool buttons — three variants */
+  .tool-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--text-sm);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 100ms, color 100ms, border-color 100ms;
+  }
+  .tool-btn:hover:not(:disabled) {
+    background: var(--surface-3);
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+  .tool-btn:disabled {
+    opacity: 0.35;
+    pointer-events: none;
+  }
+  .tool-btn--primary {
+    background: var(--accent);
+    color: #fff;
+    border-color: transparent;
+  }
+  .tool-btn--primary:hover:not(:disabled) { background: #6b5ae0; }
+  .tool-btn--primary:disabled {
+    background: var(--surface-3);
+    color: var(--text-muted);
+    opacity: 1;
+  }
+  .tool-btn--danger { color: var(--danger); }
+  .tool-btn--danger:hover:not(:disabled) {
+    background: rgba(239,68,68,0.1);
+    border-color: rgba(239,68,68,0.25);
+    color: var(--danger);
+  }
+
+  /* External-site links */
+  .ext-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 28px;
+    padding: 0 10px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: var(--text-sm);
+    text-decoration: none;
+    cursor: pointer;
+    transition: background 100ms, color 100ms, border-color 100ms;
+  }
+  .ext-link:hover {
+    background: var(--surface-3);
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+
+  /* Toolbar bottom 2px progress bar */
+  .toolbar__progress {
+    position: absolute;
+    left: 0; right: 0; bottom: -1px;
+    height: 2px;
+    background: transparent;
+    overflow: hidden;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 200ms;
+  }
+  .toolbar__progress.visible { opacity: 1; }
+  .toolbar__progress-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--accent) 0%, #a394f8 50%, var(--accent) 100%);
+    background-size: 200% 100%;
+    transition: width .35s ease;
+    animation: shimmer 1.4s linear infinite;
+  }
+  .toolbar__progress-fill.done {
+    animation: none;
+    background: var(--accent);
+    transition: width .15s ease;
+  }
+
+  /* ─── ④ Canvas ─── */
+  .canvas {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--sp-4) var(--sp-6) var(--sp-8);
+    background: var(--surface-0);
+  }
+
+  /* Status (legacy inline — Module 4 replaces with toast) */
+  .status {
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+    min-height: 18px;
+    margin-bottom: var(--sp-3);
+  }
+  .status:empty { display: none; }
+
+  /* Shimmer animation (used by toolbar progress bar) */
+  @keyframes shimmer {
+    0%   { background-position: 100% 0; }
+    100% { background-position: -100% 0; }
+  }
+
+  /* ─── Round divider ─── */
+  .round-divider {
+    margin: var(--sp-6) 0 var(--sp-3);
+    padding-bottom: var(--sp-2);
+    border-bottom: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--saved);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  /* ─────────────────────────────────────────────────────────────
+     Welcome (Hero) state — large centered search before first query
+     Triggered by `body.welcome` class. After first successful search
+     the class is removed and topbar search becomes primary.
+     ───────────────────────────────────────────────────────────── */
+  body.welcome .topbar .search-root,
+  body.welcome .topbar .search-btn,
+  body.welcome .topbar__logo,
+  body.welcome .chip--saved,
+  body.welcome .keyword-bar,
+  body.welcome .toolbar,
+  body.welcome .legend {
+    display: none !important;
+  }
+  body.welcome .topbar {
+    background: transparent;
+    border-bottom-color: transparent;
+    /* Push the lone theme toggle to the corner */
+    justify-content: flex-end;
+  }
+  body.welcome .canvas {
+    /* Pull canvas under the now-empty topbar so hero feels truly centered */
+    padding: 0;
+  }
+
+  .hero {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: var(--sp-8);
+    padding: var(--sp-6);
+    /* Lock to the actual viewport so content truly centers, not relative
+       to canvas which is `display:block` and doesn't propagate height
+       reliably for `min-height: 100%`. */
+    min-height: calc(100vh - var(--h-topbar));
+    box-sizing: border-box;
+    user-select: none;
+  }
+  body.welcome .hero { display: flex; }
+
+  .hero__brand {
+    font-family: var(--font-mono);
+    font-size: 15px;
+    font-weight: var(--fw-medium);
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .hero__brand::before {
+    content: "";
+    width: 16px; height: 16px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, var(--accent), #5b48d1);
+    box-shadow: 0 0 12px rgba(124,106,247,0.28);
+  }
+
+  .hero__bar {
+    width: min(720px, 92vw);
+    height: 64px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 8px 0 20px;
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 32px;
+    box-shadow: 0 1px 0 rgba(255,255,255,0.02) inset, 0 10px 26px rgba(0,0,0,0.10);
+    transition: border-color 160ms, box-shadow 160ms;
+  }
+  .hero__bar:focus-within {
+    border-color: var(--border-strong);
+    box-shadow: 0 0 0 3px rgba(124,106,247,0.10), 0 12px 28px rgba(0,0,0,0.12);
+  }
+  .hero__input {
+    flex: 1;
+    height: 100%;
+    background: transparent;
+    border: 0;
+    outline: 0;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: var(--text-lg);
+    text-align: center;
+    /* Visually balance the round button on the right by reserving the
+       same gutter on the left, so centered placeholder sits in true
+       optical center of the bar. */
+    padding-left: 36px;
+    padding-right: 8px;
+  }
+  .hero__input::placeholder { color: var(--text-muted); }
+  .hero__go {
+    width: 48px;
+    height: 48px;
+    flex: 0 0 48px;
+    background: linear-gradient(135deg, #7c6af7 0%, #6b5ae0 100%);
+    color: #fff;
+    border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 50%;
+    font-family: inherit;
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 8px 18px rgba(124,106,247,0.24);
+    transition: background 120ms, transform 120ms, box-shadow 120ms;
+  }
+  .hero__go:hover:not(:disabled) {
+    background: linear-gradient(135deg, #6f5df0 0%, #5d4dd2 100%);
+    box-shadow: 0 10px 22px rgba(124,106,247,0.28);
+  }
+  .hero__go:active:not(:disabled) { transform: scale(0.94); }
+  .hero__go:disabled { opacity: 0.5; cursor: wait; }
+
+  [data-theme="light"] .hero__brand::before {
+    box-shadow: 0 0 10px rgba(124,106,247,0.18);
+  }
+  [data-theme="light"] .hero__bar {
+    background: rgba(255,255,255,0.94);
+    box-shadow: 0 14px 32px rgba(15,23,42,0.08);
+  }
+  [data-theme="light"] .hero__bar:focus-within {
+    box-shadow: 0 0 0 3px rgba(124,106,247,0.10), 0 14px 30px rgba(15,23,42,0.10);
+  }
+  [data-theme="light"] .hero__go {
+    border-color: rgba(124,106,247,0.12);
+    box-shadow: 0 8px 18px rgba(124,106,247,0.18);
+  }
+
+  .hero__externals {
+    display: flex;
+    gap: var(--sp-2);
+  }
+  .hero__externals .ext-link {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+  }
+  .hero__externals .ext-link:hover {
+    background: var(--surface-1);
+    border-color: var(--border-strong);
+    color: var(--text-secondary);
+  }
+
+  /* When NOT welcome, the topbar search-root should soft-fade in */
+  body:not(.welcome) .topbar .search-root,
+  body:not(.welcome) .topbar .search-btn {
+    animation: fadein 240ms ease both;
+  }
+  @keyframes fadein {
+    from { opacity: 0; transform: translateY(-4px); }
+    to   { opacity: 1; transform: none; }
+  }
+
+  /* ─── Masonry canvas ─── */
+  :root {
+    --card-h-s: 180px;  /* landscape / square (ratio ≥ 1.2)  */
+    --card-h-m: 240px;  /* near-square      (0.8–1.2)        */
+    --card-h-l: 300px;  /* portrait         (< 0.8)          */
+  }
+  .masonry {
+    columns: 7 180px;
+    column-gap: 10px;
+    contain: layout style;
+  }
+  .img-card {
+    position: relative;
+    width: 100%;
+    margin: 0 0 10px;
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    background: var(--surface-1);
+    cursor: pointer;
+    break-inside: avoid;
+    will-change: transform;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 240px;
+    transition: opacity 200ms ease, filter 200ms ease, box-shadow 150ms ease, transform 150ms ease;
+  }
+  .img-card[data-h="s"] { height: var(--card-h-s); contain-intrinsic-size: auto var(--card-h-s); }
+  .img-card[data-h="m"] { height: var(--card-h-m); contain-intrinsic-size: auto var(--card-h-m); }
+  .img-card[data-h="l"] { height: var(--card-h-l); contain-intrinsic-size: auto var(--card-h-l); }
+
+  .img-card__img {
+    width: 100%; height: 100%;
+    object-fit: cover; display: block;
+    transition: transform 300ms cubic-bezier(0.25, 0, 0, 1);
+  }
+  .img-card:hover .img-card__img { transform: scale(1.03); }
+
+  /* Hover overlay */
+  .img-card__overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 8px;
+    background: linear-gradient(180deg, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0) 35%, rgba(0,0,0,0) 65%, rgba(0,0,0,0.7) 100%);
+    opacity: 0;
+    transition: opacity 120ms ease;
+    pointer-events: none;
+  }
+  .img-card:hover .img-card__overlay { opacity: 1; pointer-events: auto; }
+
+  .img-card__overlay-top {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .img-card__overlay-bottom { display: flex; }
+
+  .card-btn {
+    width: 28px; height: 28px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: rgba(255,255,255,0.12);
+    border: 1px solid rgba(255,255,255,0.18);
+    border-radius: var(--radius-md);
+    color: #fff;
+    font-size: 13px;
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    transition: background 120ms, border-color 120ms, color 120ms;
+  }
+  .card-btn:hover { background: rgba(255,255,255,0.22); }
+  .card-btn--save:hover { background: rgba(249,115,22,0.7); border-color: rgba(249,115,22,0.5); }
+  .card-btn--discard:hover { background: rgba(239,68,68,0.7); border-color: rgba(239,68,68,0.5); }
+
+  .card-source {
+    font-family: var(--font-mono);
+    font-size: var(--text-2xs);
+    background: rgba(0,0,0,0.55);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: var(--radius-pill);
+    padding: 3px 8px;
+    color: rgba(255,255,255,0.75);
+    user-select: none;
+    white-space: nowrap;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* ─── Saved state ─── */
+  .img-card[data-state="saved"] {
+    box-shadow: inset 0 0 0 2px var(--saved);
+  }
+  .img-card[data-state="saved"] .card-btn--save {
+    background: var(--saved);
+    border-color: rgba(249,115,22,0.6);
+    color: #fff;
+  }
+  .img-card[data-state="saved"] .img-card__overlay-bottom {
+    opacity: 1;
+  }
+  /* When saved, source pill stays visible even without hover */
+  .img-card[data-state="saved"] .img-card__overlay {
+    opacity: 1;
+    background: linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0) 70%, rgba(0,0,0,0.55) 100%);
+    pointer-events: none;
+  }
+  .img-card[data-state="saved"]:hover .img-card__overlay {
+    background: linear-gradient(180deg, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0) 35%, rgba(0,0,0,0) 65%, rgba(0,0,0,0.7) 100%);
+    pointer-events: auto;
+  }
+  .img-card[data-state="saved"] .img-card__overlay-top { opacity: 0; transition: opacity 120ms ease; }
+  .img-card[data-state="saved"]:hover .img-card__overlay-top { opacity: 1; }
+  .img-card[data-state="saved"] .card-source {
+    background: rgba(249,115,22,0.22);
+    border-color: rgba(249,115,22,0.45);
+    color: #fdba74;
+  }
+
+  /* ─── Discarded state (transient — removed from DOM after animation) ─── */
+  .img-card[data-state="discarded"],
+  .img-card.removing {
+    opacity: 0.18;
+    filter: grayscale(1);
+    transform: scale(0.96);
+    pointer-events: none;
+  }
+
+  /* ─── Toast pill ─── */
+  .toast-shelf {
+    position: fixed;
+    bottom: 28px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: var(--z-toast);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--sp-2);
+    pointer-events: none;
+  }
+  .toast {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: min(420px, 90vw);
+    padding: 10px 16px;
+    background: rgba(255,255,255,0.96);
+    border: 1px solid rgba(15,23,42,0.10);
+    border-radius: var(--radius-pill);
+    font-size: var(--text-sm);
+    color: #111114;
+    box-shadow: 0 12px 28px rgba(15,23,42,0.12);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    animation: toast-in 200ms ease both;
+    pointer-events: auto;
+  }
+  .toast--error  {
+    background: #fff1f2;
+    border-color: #fda4af;
+    color: #9f1239;
+  }
+  .toast--success {
+    background: #f0fdf4;
+    border-color: #86efac;
+    color: #166534;
+  }
+  [data-theme="dark"] .toast {
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+    box-shadow: 0 10px 28px rgba(0,0,0,0.34);
+  }
+  [data-theme="dark"] .toast--error  {
+    background: rgba(127,29,29,0.92);
+    border-color: rgba(248,113,113,0.45);
+    color: #fee2e2;
+  }
+  [data-theme="dark"] .toast--success {
+    background: rgba(20,83,45,0.92);
+    border-color: rgba(74,222,128,0.45);
+    color: #dcfce7;
+  }
+  .toast.toast-out { animation: toast-out 250ms ease forwards; }
+  @keyframes toast-in  { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
+  @keyframes toast-out { from { opacity:1; transform:none; } to { opacity:0; transform:translateY(4px); } }
+
+  /* ─── Skeleton loader ─── */
+  .masonry--skeleton { pointer-events: none; }
+  .masonry--pending { opacity: 0.96; }
+  .skeleton-card {
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    margin: 0 0 10px;
+    break-inside: avoid;
+    background: linear-gradient(90deg, var(--surface-1) 25%, var(--surface-2) 50%, var(--surface-1) 75%);
+    background-size: 200% 100%;
+    animation: skel-sweep 1.5s ease-in-out infinite;
+  }
+  .round-divider--pending {
+    color: var(--text-secondary);
+    border-bottom-style: dashed;
+  }
+  @keyframes skel-sweep {
+    0%   { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+
+  /* ─── Empty state ─── */
+  .empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 72px var(--sp-6);
+    gap: var(--sp-4);
+    color: var(--text-muted);
+  }
+  .empty-state__icon {
+    font-size: 36px;
+    opacity: 0.35;
+    line-height: 1;
+  }
+  .empty-state__title {
+    font-size: var(--text-lg);
+    font-weight: var(--fw-medium);
+    color: var(--text-secondary);
+    margin: 0;
+  }
+  .empty-state__sub {
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+    max-width: 360px;
+    margin: 0;
+    line-height: 1.6;
+  }
+  .empty-state__links {
+    display: flex;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+    justify-content: center;
+    margin-top: var(--sp-2);
+  }
+  .empty-state__links .ext-link {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+  }
+  .empty-state__links .ext-link:hover {
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+  }
+
+  /* ─── Confirm popover (inline, attached to Remove Unsaved button) ─── */
+  .popover-wrap {
+    position: relative;
+    display: inline-flex;
+  }
+  .confirm-popover {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    min-width: 220px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-top: 2px solid var(--danger);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    padding: var(--sp-3) var(--sp-4);
+    z-index: var(--z-modal);
+    display: none;
+    flex-direction: column;
+    gap: var(--sp-3);
+    animation: toast-in 180ms ease both;
+  }
+  .confirm-popover.open { display: flex; }
+
+  /* ─── Help popover (top-right `?` icon) ─── */
+  .help-popover {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    min-width: 240px;
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 12px 32px rgba(0,0,0,0.32);
+    padding: var(--sp-3);
+    z-index: var(--z-modal);
+    display: none;
+    animation: toast-in 140ms ease both;
+  }
+  .help-popover.open { display: block; }
+  .help-popover__list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .help-popover__list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    padding: 6px 8px;
+    border-radius: var(--radius-md);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+  }
+  .help-popover__list li:hover { background: var(--surface-2); }
+  .help-popover__list li > :first-child {
+    font-family: var(--font-mono);
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+  .help-popover__list li > :last-child {
+    color: var(--text-muted);
+    text-align: right;
+  }
+  .help-popover__list kbd {
+    display: inline-block;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 1px 6px;
+    font-family: var(--font-mono);
+    font-size: var(--text-2xs);
+    color: var(--text-primary);
+  }
+  .confirm-popover__msg {
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+  .confirm-popover__actions {
+    display: flex;
+    gap: var(--sp-2);
+    justify-content: flex-end;
+  }
+  .confirm-popover__cancel {
+    height: 26px;
+    padding: 0 10px;
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--text-sm);
+    cursor: pointer;
+    transition: background 100ms;
+  }
+  .confirm-popover__cancel:hover { background: var(--surface-3); }
+  .confirm-popover__ok {
+    height: 26px;
+    padding: 0 10px;
+    background: var(--danger);
+    border: 0;
+    border-radius: var(--radius-md);
+    color: #fff;
+    font-family: inherit;
+    font-size: var(--text-sm);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
+    transition: background 100ms;
+  }
+  .confirm-popover__ok:hover { background: #dc2626; }
+
+  /* ─── AI config modal ─── */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: var(--sp-6);
+    background: rgba(0,0,0,0.42);
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: min(440px, 100%);
+    background: var(--surface-1);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 20px 48px rgba(0,0,0,0.34);
+    padding: var(--sp-4);
+  }
+  .modal__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    margin-bottom: var(--sp-4);
+  }
+  .modal__title {
+    font-size: var(--text-lg);
+    font-weight: var(--fw-semibold);
+  }
+  .modal__close {
+    width: 28px; height: 28px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .modal__close:hover { background: var(--surface-2); color: var(--text-primary); }
+  .ai-provider-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: var(--sp-2);
+    margin-bottom: var(--sp-3);
+  }
+  .ai-provider-tab {
+    height: 30px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-0);
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--text-sm);
+    cursor: pointer;
+  }
+  .ai-provider-tab.active {
+    border-color: rgba(124,106,247,0.42);
+    background: var(--accent-dim);
+    color: var(--text-primary);
+  }
+  .ai-config-form {
+    display: grid;
+    gap: var(--sp-3);
+  }
+  .ai-config-label {
+    display: grid;
+    gap: var(--sp-2);
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+  }
+  .ai-config-input {
+    width: 100%;
+    height: 34px;
+    padding: 0 var(--sp-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-0);
+    color: var(--text-primary);
+    font: inherit;
+  }
+  .ai-config-input:focus {
+    outline: 0;
+    border-color: var(--border-strong);
+  }
+  .ai-config-status {
+    min-height: 18px;
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+  }
+  .ai-config-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--sp-2);
+  }
+
+  /* Hint shown beside search */
+  .legend {
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+    padding: var(--sp-2) var(--sp-6) 0;
+    background: var(--surface-0);
+  }
+  .legend kbd {
+    font-family: var(--font-mono);
+    font-size: var(--text-2xs);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 1px 5px;
+    color: var(--text-secondary);
+  }
+</style>
+</head>
+<body class="app welcome">
+
+  <!-- ① Topbar -->
+  <header class="topbar">
+    <button class="topbar__logo" id="logo-reset" type="button" title="点击新建画板（重置当前会话）">
+      <span class="topbar__logo-mark"></span>
+      <span>Moodboard Workbench</span>
+    </button>
+
+    <div class="search-root">
+      <input id="desc" class="search-root__input" type="text"
+             placeholder="例：现代赛博朋克都市的总平面图，密集街区与高架，霓虹氛围"
+             autocomplete="off" spellcheck="false">
+      <span class="search-root__kbd">⌘↵</span>
+    </div>
+    <button id="go" class="search-btn">检索</button>
+    <button id="btn-new-board" class="tool-btn" type="button" title="清空当前会话，开始新画板" hidden>＋ 新画板</button>
+
+    <div class="topbar__actions">
+      <button class="chip chip--saved" id="chip-saved" aria-label="收藏数" tabindex="-1">
+        ★ 收藏 <span class="chip__count" id="saved-count">0</span>
+      </button>
+      <button class="chip chip--status" id="chip-ai" aria-label="AI 状态，点击可配置" tabindex="0" title="AI 状态检测中...">
+        <span id="ai-status-text">AI 状态检测中...</span>
+      </button>
+      <button class="chip chip--status" id="chip-pinterest" aria-label="Pinterest 登录状态，点击可重新配置或检测" tabindex="0" title="Pinterest 状态检测中...">
+        <span id="pinterest-status-text">Pinterest 状态检测中...</span>
+      </button>
+      <div class="popover-wrap" id="help-wrap">
+        <button class="icon-btn" id="help-btn" aria-label="操作说明" title="操作说明">?</button>
+        <div class="help-popover" id="help-popover" role="dialog" aria-label="操作说明">
+          <ul class="help-popover__list">
+            <li><kbd>Enter</kbd><span>提交检索</span></li>
+            <li><span>点击卡片</span><span>收藏 / 取消</span></li>
+            <li><kbd>Shift</kbd><span>+ 点击 = 丢弃</span></li>
+            <li><span>⊕ 找相似</span><span>基于已收藏扩展</span></li>
+            <li><span>顶栏输入</span><span>追加新关键词</span></li>
+            <li><span>点 Logo</span><span>新建画板</span></li>
+          </ul>
+        </div>
+      </div>
+      <button class="icon-btn" id="theme-toggle" aria-label="切换主题" title="切换主题">☀</button>
+    </div>
+  </header>
+
+  <!-- ② Keyword Bar -->
+  <section class="keyword-bar" id="keyword-bar" aria-label="AI 扩展关键词">
+    <button class="chip chip--status keyword-bar__label" id="keyword-ai-label" type="button" title="点击配置 AI">AI Keywords</button>
+    <div id="queries" class="keyword-bar__tags"></div>
+    <button class="icon-btn keyword-bar__collapse" id="keyword-collapse"
+            aria-label="折叠关键词栏" title="折叠 / 展开">⌃</button>
+  </section>
+
+  <!-- ③ Toolbar Strip — grouped buttons + bottom 2px progress -->
+  <div class="toolbar" id="toolbar">
+    <div class="toolbar__group">
+      <button class="tool-btn" id="btn-export-saved" disabled>↓ 导出收藏</button>
+      <button class="tool-btn" id="btn-export-all" disabled>↓ 导出全部</button>
+    </div>
+
+    <div class="toolbar__sep" role="separator"></div>
+
+    <button class="tool-btn tool-btn--primary" id="btn-similar" disabled>⊕ 找相似</button>
+
+    <div class="toolbar__sep" role="separator"></div>
+
+    <div class="popover-wrap" id="discard-wrap">
+      <button class="tool-btn tool-btn--danger" id="btn-discard-unfav" disabled>✕ 删除未收藏</button>
+      <div class="confirm-popover" id="discard-popover" role="dialog" aria-label="确认删除">
+        <p class="confirm-popover__msg" id="discard-popover-msg">将删除所有未收藏的图片，此操作不可撤销。</p>
+        <div class="confirm-popover__actions">
+          <button class="confirm-popover__cancel" id="discard-cancel">取消</button>
+          <button class="confirm-popover__ok" id="discard-confirm">确认删除</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toolbar__spacer"></div>
+
+    <div class="toolbar__group--external" id="ext-links">
+      <a class="ext-link" id="ext-pinterest"   target="_blank" rel="noopener" href="#">Pinterest ↗</a>
+    </div>
+
+    <!-- Bottom 2px progress bar -->
+    <div class="toolbar__progress" id="progress-track" role="progressbar" aria-hidden="true">
+      <div class="toolbar__progress-fill" id="progress-bar"></div>
+    </div>
+  </div>
+
+  <!-- Hint legend (将在模块 4 改造为 toast) -->
+  <div class="legend">点击 = 收藏 / 取消 &nbsp;·&nbsp; <kbd>Shift</kbd>+ 点击 = 丢弃 &nbsp;·&nbsp; <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> = 提交</div>
+
+  <!-- ④ Canvas -->
+  <main class="canvas">
+    <!-- Hero (welcome) state — visible only while body.welcome -->
+    <section class="hero" id="hero">
+      <div class="hero__brand">Moodboard Workbench</div>
+      <div class="hero__bar">
+        <input id="hero-input" class="hero__input" type="text"
+               placeholder="描述一个场景、风格或氛围…"
+               autocomplete="off" spellcheck="false">
+        <button id="hero-go" class="hero__go" aria-label="检索">→</button>
+      </div>
+      <div class="hero__externals">
+        <a class="ext-link" target="_blank" rel="noopener" href="https://www.pinterest.com/">浏览 Pinterest ↗</a>
+      </div>
+    </section>
+
+    <div id="status" class="status" hidden></div>
+    <div id="body"></div>
+  </main>
+
+<div class="modal-backdrop" id="ai-config-modal" role="dialog" aria-modal="true" aria-label="配置 AI">
+  <div class="modal">
+    <div class="modal__header">
+      <div class="modal__title">配置 AI 关键词扩展</div>
+      <button class="modal__close" id="ai-config-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="ai-provider-tabs" id="ai-provider-tabs">
+      <button class="ai-provider-tab" type="button" data-provider="deepseek">DeepSeek</button>
+      <button class="ai-provider-tab" type="button" data-provider="claude">Claude</button>
+      <button class="ai-provider-tab" type="button" data-provider="openai">GPT</button>
+    </div>
+    <form class="ai-config-form" id="ai-config-form">
+      <label class="ai-config-label">
+        API Key
+        <input class="ai-config-input" id="ai-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴所选 AI 的 API Key">
+      </label>
+      <div class="ai-config-status" id="ai-config-status">AI 未配置时会自动使用本地关键词扩展。</div>
+      <div class="ai-config-actions">
+        <button class="tool-btn" id="ai-config-cancel" type="button">取消</button>
+        <button class="tool-btn tool-btn--primary" id="ai-config-save" type="submit">保存</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="toast-shelf" id="toast-shelf"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const API_BASE_CANDIDATES = buildApiBaseCandidates();
+let activeApiBaseIdx = 0;
+
+function buildApiBaseCandidates() {
+  const out = [];
+  const host = (window.location.hostname || "").toLowerCase();
+  const protocol = window.location.protocol || "";
+  // Prefer same-origin first when page is served over http(s).
+  if (protocol === "http:" || protocol === "https:") out.push("");
+  // Local fallbacks for file:// or dev servers not proxying /api.
+  if (host === "127.0.0.1" || host === "localhost" || protocol === "file:") {
+    out.push("http://127.0.0.1:8000");
+    out.push("http://127.0.0.1:8010");
+    out.push("http://localhost:8000");
+    out.push("http://localhost:8010");
+  }
+  // Dedup while preserving order.
+  return [...new Set(out)];
+}
+
+function currentApiBase() {
+  return API_BASE_CANDIDATES[activeApiBaseIdx] || "";
+}
+
+function apiUrl(path) {
+  const base = currentApiBase();
+  return base ? base + path : path;
+}
+
+function fallbackApiBases() {
+  const order = [];
+  if (API_BASE_CANDIDATES[activeApiBaseIdx] !== undefined) {
+    order.push(API_BASE_CANDIDATES[activeApiBaseIdx]);
+  }
+  for (const b of API_BASE_CANDIDATES) {
+    if (!order.includes(b)) order.push(b);
+  }
+  if (!order.length) order.push("");
+  return order;
+}
+
+async function apiFetch(path, init) {
+  let lastErr = null;
+  const bases = fallbackApiBases();
+  for (let i = 0; i < bases.length; i++) {
+    const base = bases[i];
+    try {
+      const r = await fetch(base ? base + path : path, init);
+      if (r.ok) {
+        const idx = API_BASE_CANDIDATES.indexOf(base);
+        if (idx >= 0) activeApiBaseIdx = idx;
+        return r;
+      }
+      // If this candidate clearly isn't the backend, try next one.
+      if ((r.status === 404 || r.status === 405) && i < bases.length - 1) {
+        continue;
+      }
+      const idx = API_BASE_CANDIDATES.indexOf(base);
+      if (idx >= 0) activeApiBaseIdx = idx;
+      return r;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error("Failed to fetch");
+}
+
+function assetUrl(url) {
+  if (!url) return url;
+  if (/^https?:\/\//i.test(url)) return url;
+  if (url.startsWith("//")) return window.location.protocol + url;
+  if (!url.startsWith("/")) return url;
+  const base = currentApiBase();
+  return base ? base + url : url;
+}
+
+function prettyNetErr(prefix, err) {
+  const msg = (err && err.message) ? err.message : String(err || "");
+  if (/Failed to fetch|NetworkError/i.test(msg)) {
+    const p = prefix ? `${prefix}失败` : "失败";
+    return `${p}：连接不到本地后端。请确认服务已启动（可用端口：8000 或 8010）`;
+  }
+  if (prefix) return `${prefix}失败: ${msg}`;
+  return `失败: ${msg}`;
+}
+
+// ── Toast ──────────────────────────────────────────────────────────────────
+let _toastTimer = null;
+function showToast(msg, type = '') {
+  const shelf = $('#toast-shelf');
+  const old = shelf.querySelector('.toast');
+  if (old) old.remove();
+  if (_toastTimer) clearTimeout(_toastTimer);
+
+  const t = document.createElement('div');
+  t.className = 'toast' + (type ? ' toast--' + type : '');
+  t.textContent = msg;
+  shelf.appendChild(t);
+
+  _toastTimer = setTimeout(() => {
+    t.classList.add('toast-out');
+    t.addEventListener('animationend', () => t.remove(), { once: true });
+  }, 3500);
+}
+
+// ── Skeleton ───────────────────────────────────────────────────────────────
+const SKEL_HEIGHTS = [180,240,300,240,180,300,180,240,300,240,180,300,180,240];
+function makeSkeletonMasonry(limit = SKEL_HEIGHTS.length) {
+  const m = document.createElement('div');
+  m.className = 'masonry masonry--skeleton';
+  SKEL_HEIGHTS.slice(0, limit).forEach(h => {
+    const c = document.createElement('div');
+    c.className = 'skeleton-card';
+    c.style.height = h + 'px';
+    m.appendChild(c);
+  });
+  return m;
+}
+
+function showSkeleton() {
+  hideSkeleton();
+  const m = makeSkeletonMasonry();
+  m.id = 'skeleton-grid';
+  $('#body').appendChild(m);
+}
+function hideSkeleton() {
+  const s = $('#skeleton-grid');
+  if (s) s.remove();
+}
+
+function renderCurrentSnapshot() {
+  if (lastSnapshot) render(lastSnapshot);
+}
+
+function setPendingSimilar(active, added = pendingSimilar.added) {
+  pendingSimilar = { active, added };
+  renderCurrentSnapshot();
+}
+
+let currentSid = null;
+let imageMap = {};
+let lastSnapshot = null;
+let _progTimer = null;
+let _progTarget = 0;
+let _progCurrent = 0;
+let isFindingSimilar = false;
+let pendingSimilar = { active: false, added: 0 };
+let appStatus = null;
+let isOpeningPinterestConfigure = false;
+let selectedAiProvider = "deepseek";
+const SIMILAR_POLL_MS = 900;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function renderAiStatus() {
+  const chip = $("#chip-ai");
+  const text = $("#ai-status-text");
+  const label = $("#keyword-ai-label");
+  if (!chip || !text) return;
+
+  chip.classList.remove("chip--status-ok", "chip--status-warn", "chip--status-info");
+  if (!appStatus || !appStatus.ai) {
+    text.textContent = "AI 状态未知";
+    chip.title = "未获取到 AI 状态。点击可配置。";
+    if (label) label.textContent = "AI Keywords";
+    return;
+  }
+
+  const ai = appStatus.ai;
+  const provider = ai.provider_label || ai.provider || "AI";
+  if (ai.raw_only) {
+    chip.classList.add("chip--status-warn");
+    text.textContent = "AI 已跳过";
+    if (label) label.textContent = "RAW Keywords";
+  } else if (ai.enabled) {
+    chip.classList.add("chip--status-ok");
+    text.textContent = `AI: ${provider}`;
+    if (label) label.textContent = `${provider} Keywords`;
+  } else {
+    chip.classList.add("chip--status-info");
+    text.textContent = "AI 未配置 · 本地扩展";
+    if (label) label.textContent = "Local Keywords";
+  }
+  chip.title = [ai.message, `provider=${ai.provider || "unknown"}`, `mode=${ai.mode || "unknown"}`]
+    .filter(Boolean)
+    .join("\n");
+  if (label) {
+    label.title = ai.message || "点击配置 AI";
+    label.classList.remove("chip--status-ok", "chip--status-warn", "chip--status-info");
+    if (ai.raw_only) label.classList.add("chip--status-warn");
+    else if (ai.enabled) label.classList.add("chip--status-ok");
+    else label.classList.add("chip--status-info");
+  }
+}
+
+function renderPinterestStatus() {
+  const chip = $("#chip-pinterest");
+  const text = $("#pinterest-status-text");
+  if (!chip || !text) return;
+
+  chip.classList.remove("chip--status-ok", "chip--status-warn");
+  if (!appStatus || !appStatus.pinterest) {
+    text.textContent = "Pinterest 状态未知";
+    chip.title = "未获取到状态。点击可打开配置窗口。";
+    return;
+  }
+
+  const pin = appStatus.pinterest;
+  const code = pin.status || (pin.authenticated ? "auth_ok" : "not_configured");
+  if (code === "auth_ok" || pin.authenticated) {
+    chip.classList.add("chip--status-ok");
+    text.textContent = "Pinterest 已登录";
+  } else if (code === "cookie_loaded") {
+    chip.classList.add("chip--status-warn");
+    text.textContent = "Pinterest 正在验证";
+  } else if (code === "network_error") {
+    chip.classList.add("chip--status-warn");
+    text.textContent = "Pinterest 网络异常";
+  } else if (code === "rate_limited") {
+    chip.classList.add("chip--status-warn");
+    text.textContent = "Pinterest 请求受限";
+  } else if (code === "disabled") {
+    text.textContent = "Pinterest 已禁用";
+  } else if (code === "cookie_expired" || code === "auth_failed") {
+    chip.classList.add("chip--status-warn");
+    text.textContent = "Pinterest 登录失效";
+  } else {
+    chip.classList.add("chip--status-warn");
+    text.textContent = "连接 Pinterest";
+  }
+
+  const attempts = Array.isArray(pin.attempts) ? pin.attempts : [];
+  const detail = attempts
+    .map(a => {
+      const browser = a.browser || "unknown";
+      if (a.ok) return `${browser}: OK`;
+      return `${browser}: ${a.error || "failed"}`;
+    })
+    .join(" | ");
+  const extra = [pin.last_error_code, pin.last_error].filter(Boolean).join(" / ");
+  const action = code === "auth_ok"
+    ? "点击重新检测 Pinterest 登录态"
+    : "点击打开 Pinterest 登录窗口";
+  chip.title = [action, pin.message, `status=${code}`, detail, extra].filter(Boolean).join("\n");
+}
+
+async function loadAppStatus() {
+  try {
+    const r = await apiFetch("/api/status");
+    if (!r.ok) throw new Error(await r.text());
+    appStatus = await r.json();
+  } catch (_e) {
+    appStatus = null;
+  } finally {
+    renderAiStatus();
+    renderPinterestStatus();
+  }
+}
+
+function setAiProvider(provider) {
+  selectedAiProvider = provider || "deepseek";
+  document.querySelectorAll(".ai-provider-tab").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.provider === selectedAiProvider);
+  });
+  const status = $("#ai-config-status");
+  if (status) {
+    const label = selectedAiProvider === "openai" ? "GPT / OpenAI" : selectedAiProvider[0].toUpperCase() + selectedAiProvider.slice(1);
+    status.textContent = `当前选择：${label}。只需要填写 API Key，模型使用默认值。`;
+  }
+}
+
+function openAiConfigure() {
+  const modal = $("#ai-config-modal");
+  const input = $("#ai-api-key");
+  if (!modal) return;
+  const provider = appStatus?.ai?.provider || "deepseek";
+  setAiProvider(provider);
+  if (input) input.value = "";
+  modal.classList.add("open");
+  setTimeout(() => input?.focus(), 40);
+}
+
+function closeAiConfigure() {
+  const modal = $("#ai-config-modal");
+  if (modal) modal.classList.remove("open");
+}
+
+async function saveAiConfigure(e) {
+  e?.preventDefault();
+  const keyInput = $("#ai-api-key");
+  const saveBtn = $("#ai-config-save");
+  const apiKey = (keyInput?.value || "").trim();
+  if (!apiKey) {
+    showToast("请先输入 API Key", "error");
+    return;
+  }
+  try {
+    if (saveBtn) saveBtn.disabled = true;
+    const r = await apiFetch("/api/ai/configure", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: selectedAiProvider, api_key: apiKey }),
+    });
+    if (!r.ok) throw new Error(await r.text());
+    const payload = await r.json();
+    appStatus = appStatus || {};
+    appStatus.ai = payload.ai;
+    renderAiStatus();
+    closeAiConfigure();
+    showToast(payload.message || "AI 配置已保存", "success");
+  } catch (e) {
+    showToast(prettyNetErr("保存 AI 配置", e), "error");
+  } finally {
+    if (saveBtn) saveBtn.disabled = false;
+  }
+}
+
+async function retestPinterestStatus() {
+  const chip = $("#chip-pinterest");
+  try {
+    if (chip) chip.disabled = true;
+    showToast("正在重新检测 Pinterest 登录态...");
+    const r = await apiFetch("/api/pinterest/test", { method: "POST" });
+    if (!r.ok) throw new Error(await r.text());
+    const pin = await r.json();
+    appStatus = appStatus || {};
+    appStatus.pinterest = pin;
+    renderPinterestStatus();
+    if (pin.status === "auth_ok" || pin.authenticated) {
+      showToast("Pinterest 登录态有效", "success");
+    } else {
+      showToast(`Pinterest 仍不可用：${pin.status || "unknown"}`, "error");
+    }
+  } catch (e) {
+    showToast(prettyNetErr("Pinterest 检测", e), "error");
+  } finally {
+    if (chip) chip.disabled = false;
+  }
+}
+
+async function waitForPinterestLogin() {
+  for (let attempt = 0; attempt < 18; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, attempt ? 8000 : 3000));
+    try {
+      const response = await apiFetch("/api/pinterest/test", { method: "POST" });
+      if (!response.ok) continue;
+      const pin = await response.json();
+      appStatus = appStatus || {};
+      appStatus.pinterest = pin;
+      renderPinterestStatus();
+      if (pin.authenticated) {
+        showToast("Pinterest 已连接，可以搜图", "success");
+        return;
+      }
+      if (pin.status === "rate_limited") return;
+    } catch (_error) {
+      // Keep waiting during short interruptions while the sign-in window is open.
+    }
+  }
+  showToast("登录窗口已打开。完成登录后可再点 Pinterest 状态检测。");
+}
+
+async function openPinterestConfigure() {
+  if (isOpeningPinterestConfigure) return;
+  const pin = appStatus?.pinterest || {};
+  const code = pin.status || (pin.authenticated ? "auth_ok" : "not_configured");
+  if (code === "auth_ok" || pin.authenticated) {
+    await retestPinterestStatus();
+    return;
+  }
+
+  const chip = $("#chip-pinterest");
+  isOpeningPinterestConfigure = true;
+  try {
+    if (chip) chip.disabled = true;
+    const r = await apiFetch("/api/pinterest/configure", { method: "POST" });
+    if (!r.ok) throw new Error(await r.text());
+    const payload = await r.json();
+    showToast(payload.message || "已打开 Pinterest 配置窗口", "success");
+    await waitForPinterestLogin();
+  } catch (e) {
+    showToast(prettyNetErr("打开 Pinterest 配置", e), "error");
+  } finally {
+    isOpeningPinterestConfigure = false;
+    if (chip) chip.disabled = false;
+  }
+}
+
+function renderSearchSourceStatus(sourceStatus) {
+  const el = $("#status");
+  if (!el) return;
+  const data = sourceStatus && typeof sourceStatus === "object" ? sourceStatus : null;
+  if (!data || !Object.keys(data).length) {
+    el.hidden = true;
+    el.textContent = "";
+    return;
+  }
+  const parts = Object.entries(data).map(([name, row]) => {
+    const s = row || {};
+    const state = s.status || "unknown";
+    const returned = Number.isFinite(+s.returned) ? +s.returned : 0;
+    if (state === "auth_ok" || state === "ready" || state === "ok") {
+      return `${name}: ${returned}`;
+    }
+    const reason = s.last_error_code || state;
+    return `${name}: 0 (${reason})`;
+  });
+  el.hidden = false;
+  el.textContent = `图源诊断: ${parts.join(" | ")}`;
+}
+
+function progressStart(_label) {
+  clearInterval(_progTimer);
+  _progCurrent = 0;
+  _progTarget = 75;
+  const track = $("#progress-track");
+  const bar = $("#progress-bar");
+  bar.classList.remove("done");
+  bar.style.width = "0%";
+  track.classList.add("visible");
+  // Creep toward target — slows as it approaches
+  _progTimer = setInterval(() => {
+    const gap = _progTarget - _progCurrent;
+    const step = Math.max(0.4, gap * 0.07);
+    _progCurrent = Math.min(_progTarget, _progCurrent + step);
+    bar.style.width = _progCurrent + "%";
+  }, 120);
+}
+
+function progressDone() {
+  clearInterval(_progTimer);
+  const track = $("#progress-track");
+  const bar = $("#progress-bar");
+  bar.classList.add("done");
+  bar.style.width = "100%";
+  setTimeout(() => {
+    track.classList.remove("visible");
+    bar.style.width = "0%";
+    bar.classList.remove("done");
+  }, 600);
+}
+
+function exitWelcome() {
+  document.body.classList.remove("welcome");
+}
+
+function resetBoard() {
+  // Start a fresh session: clear state + show hero again.
+  currentSid = null;
+  imageMap = {};
+  lastSnapshot = null;
+  pendingSimilar = { active: false, added: 0 };
+  $("#body").innerHTML = "";
+  $("#queries").innerHTML = "";
+  $("#desc").value = "";
+  document.body.classList.add("welcome");
+  syncSavedChip();
+  syncToolbar();
+  syncSearchMode();
+  setTimeout(() => {
+    const hi = $("#hero-input");
+    if (hi) { hi.value = ""; hi.focus(); }
+  }, 50);
+}
+
+function syncSearchMode() {
+  // Reflect "new board" vs "append to current" mode in the topbar UI.
+  const appending = !!currentSid;
+  const desc = $("#desc");
+  const go   = $("#go");
+  const newBtn = $("#btn-new-board");
+  if (desc) {
+    desc.placeholder = appending
+      ? "追加新关键词到当前画板…（点 Logo 重新开始）"
+      : "例：现代赛博朋克都市的总平面图，密集街区与高架，霓虹氛围";
+  }
+  if (go) go.textContent = appending ? "＋ 追加" : "检索";
+  if (newBtn) newBtn.hidden = !appending;
+}
+
+async function search() {
+  const desc = $("#desc").value.trim();
+  if (!desc) return;
+  const appending = !!currentSid;
+  pendingSimilar = { active: false, added: 0 };
+  exitWelcome();
+  $("#go").disabled = true;
+  progressStart(appending ? "AI 追加检索中…" : "LLM 扩展 + 检索中…");
+  if (!appending) {
+    $("#body").innerHTML = "";
+    $("#queries").innerHTML = "";
+    const statusEl = $("#status");
+    if (statusEl) { statusEl.hidden = true; statusEl.textContent = ""; }
+    imageMap = {};
+    syncSavedChip();
+    syncToolbar();
+  }
+  showSkeleton();
+  try {
+    const body = { description: desc };
+    if (appending) body.append_to = currentSid;
+    const r = await apiFetch("/api/search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) throw new Error(await r.text());
+    const j = await r.json();
+    currentSid = j.search_id;
+    hideSkeleton();
+    await loadAndRender(j.search_id);
+    renderSearchSourceStatus(j.source_status);
+    await loadAppStatus();
+    const added = j.added != null ? j.added : 0;
+    const queryCount = j.query_count != null ? j.query_count : 0;
+    const sourceStatus = j.source_status || {};
+    const pinStatus = (sourceStatus.pinterest && sourceStatus.pinterest.status) || appStatus?.pinterest?.status || "";
+    const pinSkipped = pinStatus && pinStatus !== "auth_ok";
+    let diagnostic = "";
+    if (queryCount <= 1) {
+      diagnostic = "当前只使用了 1 个关键词，结果可能偏少。建议启用本地关键词扩展。";
+    } else if (added <= 5 && pinSkipped) {
+      diagnostic = `Pinterest 当前状态 ${pinStatus || "unknown"}，已自动降级到其他图源。`;
+    } else if (added === 0) {
+      diagnostic = "本次未找到结果。可检查图源诊断、关键词，或补充本地图库。";
+    }
+    if (appending) {
+      const r = j.round;
+      const where = (r == null || r === 0) ? "初始检索" : `第 ${r} 轮`;
+      if (diagnostic) {
+        showToast(diagnostic, "error");
+      } else {
+        showToast(`已追加 ${added} 张到${where}的追加`, added ? "success" : "error");
+      }
+    } else {
+      if (diagnostic) {
+        showToast(diagnostic, "error");
+      } else {
+        showToast(`已生成参考板 #${j.search_id} · 共 ${added} 张`, "success");
+      }
+    }
+    $("#desc").value = "";
+    syncSearchMode();
+  } catch (e) {
+    hideSkeleton();
+    showToast(prettyNetErr("", e), "error");
+  } finally {
+    progressDone();
+    $("#go").disabled = false;
+  }
+}
+
+async function fetchSearchSnapshot(sid) {
+  const r = await apiFetch("/api/searches/" + sid);
+  if (!r.ok) throw new Error(await r.text());
+  return await r.json();
+}
+
+function applySearchSnapshot(j) {
+  imageMap = {};
+  const normItems = (j.items || []).map(it => {
+    const n = { ...it };
+    n.thumb_url = assetUrl(n.thumb_url);
+    n.image_url = assetUrl(n.image_url);
+    return n;
+  });
+  for (const it of normItems) imageMap[it.id] = it;
+  lastSnapshot = { ...j, items: normItems };
+  render(lastSnapshot);
+  syncSavedChip();
+}
+
+async function loadAndRender(sid) {
+  const j = await fetchSearchSnapshot(sid);
+  applySearchSnapshot(j);
+  return j;
+}
+
+async function findSimilar() {
+  if (!currentSid) return;
+  const sid = currentSid;
+  isFindingSimilar = true;
+  setPendingSimilar(true, 0);
+  syncToolbar();
+  progressStart("找相似中…");
+
+  const knownIds = new Set(Object.keys(imageMap).map(id => +id));
+  const baseCount = knownIds.size;
+  let liveAdded = 0;
+  let latestSnap = null;
+
+  let done = false;
+  let result = null;
+  let requestErr = null;
+
+  const requestTask = (async () => {
+    try {
+      const r = await apiFetch("/api/searches/" + sid + "/similar", { method: "POST" });
+      if (!r.ok) throw new Error(await r.text());
+      result = await r.json();
+    } catch (e) {
+      requestErr = e;
+    } finally {
+      done = true;
+    }
+  })();
+
+  try {
+    while (!done) {
+      await sleep(SIMILAR_POLL_MS);
+      try {
+        const snap = await fetchSearchSnapshot(sid);
+        latestSnap = snap;
+
+        const incoming = snap.items.filter(it => !knownIds.has(+it.id));
+        if (!incoming.length) continue;
+
+        for (const it of incoming) knownIds.add(+it.id);
+        applySearchSnapshot(snap);
+
+        const nowAdded = Math.max(0, knownIds.size - baseCount);
+        if (nowAdded > liveAdded) {
+          liveAdded = nowAdded;
+          setPendingSimilar(true, liveAdded);
+          showToast(`找相似中…已新增 ${liveAdded} 张`, "success");
+        }
+      } catch (_e) {
+        // Ignore transient polling failures while the main request runs.
+      }
+    }
+
+    await requestTask;
+    if (requestErr) throw requestErr;
+    if (!result) throw new Error("empty similar response");
+
+    // Avoid an extra heavy full re-render when polling already has the
+    // latest snapshot; only refetch if counts still don't match.
+    let finalSnap = latestSnap;
+    const expectedCount = baseCount + Math.max(0, result.added || 0);
+    if (!finalSnap || finalSnap.items.length < expectedCount) {
+      finalSnap = await fetchSearchSnapshot(sid);
+      applySearchSnapshot(finalSnap);
+    }
+    const finalAdded = Math.max(0, finalSnap.items.length - baseCount);
+    if (result.added > 0 && finalAdded > liveAdded) {
+      liveAdded = finalAdded;
+      setPendingSimilar(true, liveAdded);
+      showToast(`找相似中…已新增 ${liveAdded} 张`, "success");
+    }
+
+    if (result.added === 0) {
+      let msg;
+      switch (result.reason) {
+        case "no_favorites":
+          msg = "请先收藏几张图，再点找相似";
+          break;
+        case "no_new_favorites":
+          msg = "上次找完之后还没新增收藏，先在最新结果里收藏几张再继续";
+          break;
+        case "exhausted":
+          msg = "相近关键词已用尽，建议收藏更多差异化的图片再试";
+          break;
+        default:
+          msg = "没找到新图：可能已穷尽相近关键词，建议收藏更多多样化的图片再试";
+      }
+      showToast(msg, "error");
+    } else {
+      showToast("第 " + result.round + " 轮 · 新增 " + result.added + " 张相似图", "success");
+    }
+  } catch (e) {
+    showToast(prettyNetErr("找相似", e), "error");
+  } finally {
+    isFindingSimilar = false;
+    setPendingSimilar(false, 0);
+    progressDone();
+    syncToolbar();
+  }
+}
+
+async function discardUnfavorited() {
+  if (!currentSid) return;
+  const btn = $("#btn-discard-unfav");
+  if (btn) btn.disabled = true;
+
+  // Optimistic: hide unfavorited cards immediately
+  const toRemove = Object.values(imageMap).filter(it => !it.favorited);
+  const cards = toRemove.map(it => document.querySelector(`[data-id="${it.id}"]`)).filter(Boolean);
+  cards.forEach(c => c.classList.add("removing"));
+  toRemove.forEach(it => delete imageMap[it.id]);
+  syncToolbar();
+  syncSavedChip();
+
+  try {
+    const r = await apiFetch("/api/searches/" + currentSid + "/discard_unfavorited", { method: "POST" });
+    if (!r.ok) throw new Error(await r.text());
+    const j = await r.json();
+    cards.forEach(c => c.remove());
+    showToast("已丢弃 " + j.discarded + " 张未收藏图片", "success");
+  } catch (e) {
+    // Rollback: restore cards
+    cards.forEach(c => c.classList.remove("removing"));
+    toRemove.forEach(it => { imageMap[it.id] = it; });
+    syncToolbar();
+    syncSavedChip();
+    showToast("操作失败: " + e.message, "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function syncSavedChip() {
+  const n = Object.values(imageMap).filter(it => it.favorited).length;
+  const el = $("#saved-count");
+  if (el) el.textContent = n;
+}
+
+function syncToolbar() {
+  const all = Object.values(imageMap);
+  const favCount = all.filter(it => it.favorited).length;
+  const favPinCount = all.filter(it => it.favorited && it.source === "pinterest").length;
+  const unfavCount = all.filter(it => !it.favorited).length;
+  const totalCount = all.length;
+
+  const sim = $("#btn-similar");
+  if (sim) {
+    sim.textContent = isFindingSimilar
+      ? "⊕ 找相似中…"
+      : (favPinCount
+        ? `⊕ 找相似 · ${favPinCount} 张 Pinterest 收藏`
+        : "⊕ 找相似");
+    sim.disabled = isFindingSimilar || !favPinCount || !currentSid;
+  }
+
+  const exFav = $("#btn-export-saved");
+  if (exFav) exFav.disabled = !favCount || !currentSid;
+
+  const exAll = $("#btn-export-all");
+  if (exAll) exAll.disabled = !totalCount || !currentSid;
+
+  const discardBtn = $("#btn-discard-unfav");
+  if (discardBtn) discardBtn.disabled = !unfavCount || !currentSid;
+}
+
+function buildToolbar(s) {
+  // External link — populate href from current search description
+  const q = encodeURIComponent(s.description || "");
+  $("#ext-pinterest").href = `https://www.pinterest.com/search/pins/?q=${q}`;
+
+  // Sync enable/disable + counts based on imageMap
+  syncToolbar();
+}
+
+function renderQueries(queries) {
+  const el = $("#queries");
+  if (!queries || !queries.length) { el.innerHTML = ""; return; }
+  el.innerHTML = queries.map(q => `<button class="kw-tag" type="button">${escapeHtml(q)}</button>`).join("");
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+function render(s) {
+  buildToolbar(s);
+  renderQueries(s.queries);
+
+  const root = $("#body");
+  root.innerHTML = "";
+
+  if (!s.items.length) {
+    const q = encodeURIComponent(s.description || "");
+    const pinCode = appStatus?.pinterest?.status || "";
+    const extra = pinCode && pinCode !== "auth_ok"
+      ? `Pinterest 状态: ${pinCode}（可在右上角状态查看详情）`
+      : "尝试换个描述，或直接在 Pinterest 浏览灵感";
+    root.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state__icon">🖼</div>
+        <div class="empty-state__title">没有找到图片</div>
+        <div class="empty-state__sub">${extra}</div>
+        <div class="empty-state__links">
+          <a class="ext-link" target="_blank" rel="noopener" href="https://www.pinterest.com/search/pins/?q=${q}">Pinterest ↗</a>
+        </div>
+      </div>`;
+    return;
+  }
+
+  // Group images by (round, kind) where kind = "similar" | "append" | "all".
+  //   kind="all"     → round 0 initial search
+  //   kind="similar" → "find similar" results (round bumped each click)
+  //   kind="append"  → "+ append" results, attached to the latest existing round
+  // Within a round we render: similar/all first, then append below.
+  const seenUrls = new Set();
+  const groups = {}; // key = `${round}:${kind}`  → array of items
+  for (const it of s.items) {
+    const url = it.thumb_url || it.image_url || "";
+    if (url && seenUrls.has(url)) continue;
+    if (url) seenUrls.add(url);
+    const r = it.round || 0;
+    const kind = it.category === "append"
+      ? "append"
+      : (r > 0 ? "similar" : "all");
+    const key = `${r}:${kind}`;
+    (groups[key] ||= []).push(it);
+  }
+
+  // Sort: round asc; within round, similar/all first, append second.
+  const KIND_ORDER = { all: 0, similar: 0, append: 1 };
+  const keys = Object.keys(groups).sort((a, b) => {
+    const [ra, ka] = a.split(":"); const [rb, kb] = b.split(":");
+    if (+ra !== +rb) return +ra - +rb;
+    return KIND_ORDER[ka] - KIND_ORDER[kb];
+  });
+
+  for (const key of keys) {
+    const [rStr, kind] = key.split(":");
+    const r = +rStr;
+    const items = groups[key];
+    let label = null;
+    if (kind === "similar") {
+      label = `▼ 第 ${r} 轮 · 基于收藏找相似（${items.length}）`;
+    } else if (kind === "append") {
+      label = r === 0
+        ? `▼ 初始检索的追加（${items.length}）`
+        : `▼ 第 ${r} 轮的追加（${items.length}）`;
+    }
+    if (label) {
+      const div = document.createElement("div");
+      div.className = "round-divider";
+      div.textContent = label;
+      root.appendChild(div);
+    }
+    const grid = document.createElement("div");
+    grid.className = "masonry";
+    for (const it of items) {
+      grid.appendChild(makeCard(it, s.id));
+    }
+    root.appendChild(grid);
+  }
+
+  if (pendingSimilar.active) {
+    const div = document.createElement("div");
+    div.className = "round-divider round-divider--pending";
+    div.textContent = pendingSimilar.added > 0
+      ? `▼ 正在找相似 · 已新增 ${pendingSimilar.added} 张`
+      : "▼ 正在找相似…";
+    root.appendChild(div);
+
+    const pendingGrid = makeSkeletonMasonry(10);
+    pendingGrid.classList.add("masonry--pending");
+    root.appendChild(pendingGrid);
+  }
+}
+
+// Pick height bucket from aspect ratio (or deterministic fallback)
+function pickHBucket(it) {
+  const w = +it.width || 0;
+  const h = +it.height || 0;
+  if (w > 0 && h > 0) {
+    const ratio = w / h;
+    if (ratio >= 1.2) return "s";   // landscape → 180h
+    if (ratio >= 0.8) return "m";   // square-ish → 240h
+    return "l";                     // portrait  → 300h
+  }
+  // Deterministic fallback by id (avoid layout reshuffle on re-render)
+  return ["s", "m", "l"][((+it.id) || 0) % 3];
+}
+
+function makeCard(it, sid) {
+  const card = document.createElement("article");
+  card.className = "img-card";
+  card.dataset.id = it.id;
+  card.dataset.state = it.favorited ? "saved" : "default";
+  card.dataset.h = pickHBucket(it);
+
+  const img = document.createElement("img");
+  img.className = "img-card__img";
+  img.loading = "lazy";
+  img.decoding = "async";
+  img.src = it.thumb_url || "";
+  img.alt = it.title || "";
+  img.onerror = () => { img.style.opacity = .15; };
+
+  const overlay = document.createElement("div");
+  overlay.className = "img-card__overlay";
+
+  const top = document.createElement("div");
+  top.className = "img-card__overlay-top";
+
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.className = "card-btn card-btn--save";
+  saveBtn.title = "收藏";
+  saveBtn.setAttribute("aria-label", "收藏");
+  saveBtn.textContent = "★";
+
+  const discardBtn = document.createElement("button");
+  discardBtn.type = "button";
+  discardBtn.className = "card-btn card-btn--discard";
+  discardBtn.title = "丢弃 (Shift+点击卡片亦可)";
+  discardBtn.setAttribute("aria-label", "丢弃");
+  discardBtn.textContent = "✕";
+
+  top.append(saveBtn, discardBtn);
+
+  const bottom = document.createElement("div");
+  bottom.className = "img-card__overlay-bottom";
+  const src = document.createElement("span");
+  src.className = "card-source";
+  src.textContent = it.source + (it.query ? " · " + it.query : "");
+  bottom.append(src);
+
+  overlay.append(top, bottom);
+  card.append(img, overlay);
+
+  // Toggle saved state (★ button or non-shift card click)
+  function toggleSave(e) {
+    e?.stopPropagation();
+    if (card.classList.contains("removing")) return;
+    const newFav = !it.favorited;
+    it.favorited = newFav;
+    imageMap[it.id] = it;
+    card.dataset.state = newFav ? "saved" : "default";
+    syncToolbar();
+    syncSavedChip();
+    apiFetch("/api/images/" + it.id, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ favorited: newFav }),
+    }).catch(() => {});
+  }
+
+  // Discard (✕ button or Shift+click card)
+  function discard(e) {
+    e?.stopPropagation();
+    if (card.classList.contains("removing")) return;
+    card.dataset.state = "discarded";
+    card.classList.add("removing");
+    delete imageMap[it.id];
+    syncToolbar();
+    syncSavedChip();
+    setTimeout(() => card.remove(), 220);
+    apiFetch("/api/images/" + it.id, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ discarded: true }),
+    }).catch(() => {});
+  }
+
+  saveBtn.onclick = toggleSave;
+  discardBtn.onclick = discard;
+  card.onclick = ev => {
+    if (ev.shiftKey) discard(ev);
+    else toggleSave(ev);
+  };
+
+  return card;
+}
+
+$("#go").onclick = search;
+$("#desc").addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.isComposing) {
+    if ((e.metaKey || e.ctrlKey) || !e.shiftKey) search();
+  }
+});
+
+// Logo click & "+ 新画板" button → reset session and return to welcome
+$("#logo-reset").onclick = resetBoard;
+$("#btn-new-board").onclick = resetBoard;
+
+// Hero (welcome) search — sync value to topbar input then trigger search()
+function heroSubmit() {
+  const v = $("#hero-input").value.trim();
+  if (!v) return;
+  $("#desc").value = v;
+  search();
+}
+$("#hero-go").onclick = heroSubmit;
+$("#hero-input").addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.isComposing) heroSubmit();
+});
+// Auto-focus hero input on load (only in welcome state)
+if (document.body.classList.contains("welcome")) {
+  setTimeout(() => $("#hero-input").focus(), 50);
+}
+
+// Static toolbar buttons
+$("#btn-export-saved").onclick = () => {
+  if (!currentSid) return;
+  location.href = apiUrl("/api/searches/" + currentSid + "/export");
+};
+$("#btn-export-all").onclick = () => {
+  if (!currentSid) return;
+  location.href = apiUrl("/api/searches/" + currentSid + "/export?only_favorites=false");
+};
+$("#btn-similar").onclick = findSimilar;
+$("#chip-ai").onclick = openAiConfigure;
+$("#keyword-ai-label").onclick = openAiConfigure;
+$("#chip-pinterest").onclick = openPinterestConfigure;
+$("#ai-config-form").onsubmit = saveAiConfigure;
+$("#ai-config-close").onclick = closeAiConfigure;
+$("#ai-config-cancel").onclick = closeAiConfigure;
+document.querySelectorAll(".ai-provider-tab").forEach(btn => {
+  btn.onclick = () => setAiProvider(btn.dataset.provider);
+});
+$("#ai-config-modal").addEventListener("click", e => {
+  if (e.target.id === "ai-config-modal") closeAiConfigure();
+});
+
+// ── Remove Unsaved confirm popover ────────────────────────────────────────
+const discardPopover = $("#discard-popover");
+const discardMsg     = $("#discard-popover-msg");
+
+function openDiscardPopover() {
+  if (!currentSid) return;
+  const unfavCount = Object.values(imageMap).filter(it => !it.favorited).length;
+  if (!unfavCount) return;
+  discardMsg.textContent = `将删除 ${unfavCount} 张未收藏图片，此操作不可撤销。`;
+  discardPopover.classList.add("open");
+}
+function closeDiscardPopover() {
+  discardPopover.classList.remove("open");
+}
+
+$("#btn-discard-unfav").onclick = openDiscardPopover;
+$("#discard-cancel").onclick    = closeDiscardPopover;
+$("#discard-confirm").onclick   = () => { closeDiscardPopover(); discardUnfavorited(); };
+
+// Click outside popover → close
+document.addEventListener("click", e => {
+  if (!discardPopover.classList.contains("open")) return;
+  if (!e.target.closest("#discard-wrap")) closeDiscardPopover();
+});
+
+// ── Help popover (top-right `?`) ──────────────────────────────────────────
+const helpPopover = $("#help-popover");
+$("#help-btn").onclick = e => {
+  e.stopPropagation();
+  helpPopover.classList.toggle("open");
+};
+document.addEventListener("click", e => {
+  if (!helpPopover.classList.contains("open")) return;
+  if (!e.target.closest("#help-wrap")) helpPopover.classList.remove("open");
+});
+
+// Keyword bar collapse
+$("#keyword-collapse").onclick = () => {
+  $("#keyword-bar").classList.toggle("collapsed");
+};
+
+// ── Theme toggle + localStorage persistence ────────────────────────────────
+(function () {
+  const root = document.documentElement;
+  const saved = localStorage.getItem("theme");
+  if (saved === "light" || saved === "dark") root.dataset.theme = saved;
+})();
+
+function syncThemeToggle() {
+  const root = document.documentElement;
+  const btn = $("#theme-toggle");
+  if (!btn) return;
+  const isLight = root.dataset.theme === "light";
+  btn.textContent = isLight ? "☾" : "☀";
+  btn.title = isLight ? "切换到深色" : "切换到浅色";
+  btn.setAttribute("aria-label", btn.title);
+}
+
+$("#theme-toggle").addEventListener("click", () => {
+  const root = document.documentElement;
+  const next = root.dataset.theme === "light" ? "dark" : "light";
+  root.dataset.theme = next;
+  localStorage.setItem("theme", next);
+  syncThemeToggle();
+});
+
+// ── Shift mode ────────────────────────────────────────────────────────────
+const _app = document.querySelector(".app");
+window.addEventListener("keydown", e => { if (e.key === "Shift") _app.classList.add("shift-mode"); });
+window.addEventListener("keyup",   e => { if (e.key === "Shift") _app.classList.remove("shift-mode"); });
+
+// Initial state
+syncThemeToggle();
+syncToolbar();
+syncSearchMode();
+loadAppStatus();
+</script>
+</body>
+</html>
