@@ -61,6 +61,7 @@ def init_db() -> None:
         _add_column_if_missing(con, "images", "width", "INTEGER DEFAULT 0")
         _add_column_if_missing(con, "images", "height", "INTEGER DEFAULT 0")
         _add_column_if_missing(con, "images", "round", "INTEGER DEFAULT 0")
+        _add_column_if_missing(con, "images", "reason", "TEXT NOT NULL DEFAULT ''")
         con.executescript(INDEX_SCHEMA)
 
 

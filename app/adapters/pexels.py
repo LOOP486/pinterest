@@ -2,7 +2,7 @@ from typing import List
 
 import httpx
 
-from ..config import PEXELS_API_KEY
+from .. import config
 from .base import ImageResult, SearchAdapter
 
 ENDPOINT = "https://api.pexels.com/v1/search"
@@ -12,14 +12,14 @@ class PexelsAdapter(SearchAdapter):
     name = "pexels"
 
     async def search(self, query: str, limit: int = 5) -> List[ImageResult]:
-        if not PEXELS_API_KEY:
+        if not config.PEXELS_API_KEY:
             return []
         try:
             async with httpx.AsyncClient(timeout=15) as client:
                 resp = await client.get(
                     ENDPOINT,
                     params={"query": query, "per_page": max(limit, 1)},
-                    headers={"Authorization": PEXELS_API_KEY},
+                    headers={"Authorization": config.PEXELS_API_KEY},
                 )
             if resp.status_code != 200:
                 return []

@@ -1,3 +1,5 @@
+import logging
+from tempfile import NamedTemporaryFile
 import asyncio
 import json
 import re
@@ -11,19 +13,11 @@ import httpx
 
 from .adapters.base import ImageResult, SearchAdapter
 from .adapters.duckduckgo import DuckDuckGoAdapter
-from .adapters.local import LocalAdapter
+from .adapters.local import LocalAdapter, checked_image
 from .adapters.pexels import PexelsAdapter
 from .adapters.pinterest import PinterestAdapter
 from .adapters.pixabay import PixabayAdapter
-from .config import (
-    ENABLE_DUCKDUCKGO_SOURCE,
-    ENABLE_LOCAL_SOURCE,
-    ENABLE_PEXELS_SOURCE,
-    ENABLE_PIXABAY_SOURCE,
-    IMAGE_DIR,
-    PEXELS_API_KEY,
-    PIXABAY_API_KEY,
-)
+from . import config
 from .db import connect
 from .llm import expand_queries
 from .runtime_status import (
@@ -71,7 +65,7 @@ async def _resolve_search_adapters(
     adapters: List[SearchAdapter] = []
     source_rows: Dict[str, Dict[str, Any]] = {}
 
-    if ENABLE_LOCAL_SOURCE:
+    if config.ENABLE_LOCAL_SOURCE:
         adapters.append(LocalAdapter())
         source_rows["local"] = mark_source_ready(
             "local", message="本地图库已启用（data/library）。"
@@ -101,7 +95,7 @@ async def _resolve_search_adapters(
             status=pin_status,
         )
 
-    if ENABLE_DUCKDUCKGO_SOURCE:
+    if config.ENABLE_DUCKDUCKGO_SOURCE:
         adapters.append(DuckDuckGoAdapter())
         source_rows["duckduckgo"] = mark_source_ready(
             "duckduckgo", message="DuckDuckGo 图源已启用。"
@@ -114,10 +108,12 @@ async def _resolve_search_adapters(
             status=STATUS_DISABLED,
         )
 
-    if ENABLE_PEXELS_SOURCE and PEXELS_API_KEY:
+    if config.ENABLE_PEXELS_SOURCE and config.PEXELS_API_KEY:
         adapters.append(PexelsAdapter())
-        source_rows["pexels"] = mark_source_ready("pexels", message="Pexels 图源已启用。")
-    elif ENABLE_PEXELS_SOURCE and not PEXELS_API_KEY:
+        source_rows["pexels"] = mark_source_ready(
+            "pexels", message="Pexels 图源已启用。"
+        )
+    elif config.ENABLE_PEXELS_SOURCE and not config.PEXELS_API_KEY:
         source_rows["pexels"] = mark_source_skipped(
             "pexels",
             message="Pexels 已启用但缺少 PEXELS_API_KEY。",
@@ -132,12 +128,12 @@ async def _resolve_search_adapters(
             status=STATUS_DISABLED,
         )
 
-    if ENABLE_PIXABAY_SOURCE and PIXABAY_API_KEY:
+    if config.ENABLE_PIXABAY_SOURCE and config.PIXABAY_API_KEY:
         adapters.append(PixabayAdapter())
         source_rows["pixabay"] = mark_source_ready(
             "pixabay", message="Pixabay 图源已启用。"
         )
-    elif ENABLE_PIXABAY_SOURCE and not PIXABAY_API_KEY:
+    elif config.ENABLE_PIXABAY_SOURCE and not config.PIXABAY_API_KEY:
         source_rows["pixabay"] = mark_source_skipped(
             "pixabay",
             message="Pixabay 已启用但缺少 PIXABAY_API_KEY。",
@@ -176,15 +172,19 @@ def _merge_source_rows(
             row["last_error_code"] = err_code
             row["last_error"] = err_text
             row["status"] = status
-            row["skipped"] = bool(stats.get("skipped")) if "skipped" in stats else bool(
-                row.get("skipped")
+            row["skipped"] = (
+                bool(stats.get("skipped"))
+                if "skipped" in stats
+                else bool(row.get("skipped"))
             )
             if row["queries"] > 0:
                 row["enabled"] = True
             if row["queries"] > 0 and status in SUCCESS_STATUSES:
                 row["message"] = f"{source} 返回 {row['returned']} 张。"
             elif row["queries"] > 0:
-                row["message"] = err_text or row.get("message") or f"{source} 查询失败。"
+                row["message"] = (
+                    err_text or row.get("message") or f"{source} 查询失败。"
+                )
         out[source] = row
     return out
 
@@ -245,7 +245,9 @@ async def run_pinterest_test(force: bool = True) -> Dict[str, Any]:
     pin = await adapter.probe_auth(force=force, max_age_sec=0 if force else 180)
     status = str(pin.get("status") or STATUS_NOT_CONFIGURED)
     if status == STATUS_AUTH_OK:
-        mark_source_ready("pinterest", message=str(pin.get("message") or "Pinterest 登录态有效。"))
+        mark_source_ready(
+            "pinterest", message=str(pin.get("message") or "Pinterest 登录态有效。")
+        )
     else:
         mark_source_skipped(
             "pinterest",
@@ -271,7 +273,9 @@ async def run_search(
     Returns ``{search_id, added, round, query_count, queries}``.
     """
     queries = await expand_queries(description, n=10)
-    adapters, source_bootstrap = await _resolve_search_adapters(force_pinterest_probe=False)
+    adapters, source_bootstrap = await _resolve_search_adapters(
+        force_pinterest_probe=False
+    )
 
     target_round = 0
     if append_to is not None:
@@ -321,47 +325,69 @@ async def run_search(
             )
             search_id = cur.lastrowid
 
-    flat, source_stats = await _fanout_search(adapters, queries, per_query_limit)
+    flat, source_stats = await search_queries(adapters, queries, per_query_limit)
     source_rows = _merge_source_rows(source_bootstrap, source_stats)
     _sync_runtime_source_rows(source_rows)
 
-    flat = _dedup_against_db(search_id, flat)
-    paths = await _materialize_all([it for _, it in flat])
-
     category = "all" if target_round == 0 else "append"
-    with connect() as con:
-        for (q, it), p in zip(flat, paths):
-            con.execute(
-                """INSERT OR IGNORE INTO images
-                   (search_id, category, source, source_id, query, title,
-                    page_url, thumb_url, image_url, local_path,
-                    width, height, round)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    search_id,
-                    category,
-                    it.source,
-                    it.source_id,
-                    q,
-                    it.title,
-                    it.page_url,
-                    it.thumb_url,
-                    it.image_url,
-                    str(p) if p else None,
-                    it.width,
-                    it.height,
-                    target_round,
-                ),
-            )
-
+    ids, missing = await save_images(search_id, flat, category, target_round)
     return {
         "search_id": search_id,
-        "added": len(flat),
+        "added": len(ids),
+        "missing": missing,
         "round": target_round,
         "query_count": len(queries),
         "queries": queries,
         "source_status": source_rows,
     }
+
+
+async def save_images(
+    search_id: int,
+    items: list,
+    category: str,
+    round_id: int = 0,
+    reason: str = "",
+    *,
+    require_local: bool = False,
+):
+    unique = {}
+    for query, item in items:
+        unique.setdefault((item.source, item.source_id), (query, item))
+    flat = _dedup_against_db(search_id, list(unique.values()))
+    paths = await _materialize_all([it for _, it in flat])
+    ids, missing = [], 0
+    with connect() as con:
+        for (query, item), path in zip(flat, paths):
+            if not path:
+                missing += 1
+                if require_local:
+                    continue
+            cur = con.execute(
+                """INSERT OR IGNORE INTO images
+                   (search_id, category, source, source_id, query, title, page_url,
+                    thumb_url, image_url, local_path, width, height, round, reason)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    search_id,
+                    category,
+                    item.source,
+                    item.source_id,
+                    query,
+                    item.title,
+                    item.page_url,
+                    item.thumb_url,
+                    item.image_url if item.source != "local" else "",
+                    str(path) if path else None,
+                    item.width,
+                    item.height,
+                    round_id,
+                    reason,
+                ),
+            )
+            if cur.rowcount:
+                ids.append(cur.lastrowid)
+    return ids, missing
 
 
 async def run_similar(search_id: int, per_pin_limit: int = 12) -> dict:
@@ -373,7 +399,7 @@ async def run_similar(search_id: int, per_pin_limit: int = 12) -> dict:
         ).fetchone()
         rows = con.execute(
             """SELECT id, source, source_id, query, title FROM images
-               WHERE search_id=? AND favorited=1""",
+               WHERE search_id=? AND favorited=1 AND discarded=0""",
             (search_id,),
         ).fetchall()
         max_round = con.execute(
@@ -404,11 +430,6 @@ async def run_similar(search_id: int, per_pin_limit: int = 12) -> dict:
             "reason": "no_new_favorites",
         }
 
-    print(
-        f"[run_similar] sid={search_id} fresh_favorites={len(fresh_rows)}"
-        f" / total_favorites={len(rows)} (seeded_before={len(seeded_ids)})"
-    )
-
     def _clean(s: str) -> str:
         if not s:
             return ""
@@ -417,7 +438,9 @@ async def run_similar(search_id: int, per_pin_limit: int = 12) -> dict:
             return ""
         return s.strip()
 
-    adapters, source_bootstrap = await _resolve_search_adapters(force_pinterest_probe=False)
+    adapters, source_bootstrap = await _resolve_search_adapters(
+        force_pinterest_probe=False
+    )
     _sync_runtime_source_rows(source_bootstrap)
 
     # --- 1. Best-effort Pinterest related (only on FRESH favorites) -------
@@ -444,7 +467,7 @@ async def run_similar(search_id: int, per_pin_limit: int = 12) -> dict:
                         fallback_query="",
                     )
                 except Exception as exc:
-                    print(f"[run_similar] {pid} error: {type(exc).__name__}: {exc!r}")
+                    logging.warning("image operation failed: %s", type(exc).__name__)
                     items = []
                 return pid, items
 
@@ -473,12 +496,6 @@ async def run_similar(search_id: int, per_pin_limit: int = 12) -> dict:
         exclude=used_queries,
         variant=True,
     )
-    print(
-        f"[run_similar] sid={search_id} round_target={max_round + 1} "
-        f"seed={seed_text!r} -> {len(variant_queries)} variant queries"
-    )
-    for vq in variant_queries:
-        print(f"  · {vq}")
 
     # --- 3. Persist incrementally as search results arrive ----------------
     next_round = max_round + 1
@@ -559,7 +576,7 @@ async def run_similar(search_id: int, per_pin_limit: int = 12) -> dict:
     return {"added": added, "round": next_round}
 
 
-async def _fanout_search(
+async def search_queries(
     adapters: List[SearchAdapter], queries: List[str], per_query_limit: int
 ) -> Tuple[List[Tuple[str, ImageResult]], Dict[str, Dict[str, Any]]]:
     sem = asyncio.Semaphore(SEARCH_CONCURRENCY)
@@ -718,7 +735,7 @@ async def _backfill_local_paths(search_id: int, items: List[ImageResult]) -> Non
                     ),
                 )
     except Exception as exc:
-        print(f"[backfill_local_paths] error: {type(exc).__name__}: {exc!r}")
+        logging.warning("image operation failed: %s", type(exc).__name__)
 
 
 async def _materialize(
@@ -728,34 +745,59 @@ async def _materialize(
 
     if it.source == "local":
         src = Path(it.image_url)
-        if not src.exists():
+        if (
+            not src.resolve().is_relative_to(config.LIBRARY_DIR.resolve())
+            or not src.is_file()
+        ):
             return None
-        out = IMAGE_DIR / f"{safe_id}{src.suffix.lower() or '.jpg'}"
-        if not out.exists():
-            try:
-                shutil.copy2(src, out)
-            except Exception:
-                return None
-        return out
+        out = config.IMAGE_DIR / f"{safe_id}{src.suffix.lower() or '.jpg'}"
+        try:
+            if not out.exists():
+                shutil.copyfile(src, out)
+            return checked_image(out, config.IMAGE_DIR)
+        except (OSError, ValueError):
+            return None
 
     url = it.image_url
+    if it.source == "pinterest" and not re.fullmatch(
+        r"https://(?:[\w-]+\.)*pinimg\.com/[^\s]+", url or ""
+    ):
+        return None
     if not url or not url.startswith("http"):
         return None
     ext = ".jpg"
     m = re.search(r"\.(jpg|jpeg|png|webp)(\?|$)", url, re.IGNORECASE)
     if m:
         ext = "." + m.group(1).lower()
-    out = IMAGE_DIR / f"{safe_id}{ext}"
+    out = config.IMAGE_DIR / f"{safe_id}{ext}"
     if out.exists():
-        return out
+        try:
+            return checked_image(out, config.IMAGE_DIR)
+        except (OSError, ValueError):
+            return None
 
     async with sem:
         try:
-            resp = await client.get(url)
-            if resp.status_code != 200:
-                return None
-            out.write_bytes(resp.content)
+            async with client.stream(
+                "GET", url, follow_redirects=it.source != "pinterest"
+            ) as resp:
+                if resp.status_code != 200:
+                    return None
+                data = bytearray()
+                async for block in resp.aiter_bytes():
+                    data.extend(block)
+                    if len(data) > 32 * 1024 * 1024:
+                        return None
+            with NamedTemporaryFile(
+                dir=config.IMAGE_DIR, suffix=ext, delete=False
+            ) as handle:
+                temp = Path(handle.name)
+                handle.write(data)
+            try:
+                checked_image(temp, config.IMAGE_DIR)
+                temp.replace(out)
+            finally:
+                temp.unlink(missing_ok=True)
             return out
-        except Exception:
+        except (OSError, ValueError, httpx.HTTPError):
             return None
-

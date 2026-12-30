@@ -1,18 +1,21 @@
 import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from .. import boards, config
 from ..config import (
-    IMAGE_DIR,
+    BASE_DIR,
     configure_ai_provider,
     get_ai_status,
     get_runtime_status,
+    reload_runtime_config_from_env,
 )
-from .. import pinterest_browser
 from ..db import connect
 from ..exporter import export_search
 from ..services import run_pinterest_test, run_search, run_similar
@@ -22,7 +25,7 @@ router = APIRouter()
 
 class SearchRequest(BaseModel):
     description: str
-    per_query_limit: int = 5
+    per_query_limit: int = Field(default=5, ge=1, le=30)
     append_to: Optional[int] = None
 
 
@@ -41,7 +44,7 @@ def _to_served_url(local_path: Optional[str], fallback: Optional[str]) -> Option
         try:
             p = Path(local_path)
             if p.exists() and p.is_file():
-                rel = p.relative_to(IMAGE_DIR)
+                rel = p.relative_to(config.IMAGE_DIR)
                 return f"/images/{rel.as_posix()}"
         except Exception:
             pass
@@ -113,6 +116,7 @@ def get_search(sid: int):
                 "favorited": bool(img["favorited"]),
                 "round": img["round"] or 0,
                 "category": img["category"] or "all",
+                "reason": img["reason"],
                 "width": img["width"] or 0,
                 "height": img["height"] or 0,
             }
@@ -136,19 +140,10 @@ def get_search(sid: int):
 
 @router.post("/images/{img_id}")
 def update_image(img_id: int, req: ImageUpdate):
-    fields = []
-    values = []
-    if req.favorited is not None:
-        fields.append("favorited=?")
-        values.append(1 if req.favorited else 0)
-    if req.discarded is not None:
-        fields.append("discarded=?")
-        values.append(1 if req.discarded else 0)
-    if not fields:
-        return {"ok": True}
-    values.append(img_id)
-    with connect() as con:
-        con.execute(f"UPDATE images SET {', '.join(fields)} WHERE id=?", values)
+    try:
+        boards.edit_images(None, [boards.Edit(image_id=img_id, **req.model_dump())])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
     return {"ok": True}
 
 
@@ -169,7 +164,14 @@ def export(sid: int, only_favorites: bool = True):
         path = export_search(sid, only_favorites=only_favorites)
     except ValueError as e:
         raise HTTPException(404, str(e))
-    return FileResponse(path, filename=path.name, media_type="application/zip")
+    from starlette.background import BackgroundTask
+
+    return FileResponse(
+        path,
+        filename=f"search_{sid}.zip",
+        media_type="application/zip",
+        background=BackgroundTask(path.unlink, missing_ok=True),
+    )
 
 
 @router.get("/status")
@@ -211,18 +213,29 @@ def get_pinterest_status():
 
 @router.post("/pinterest/test")
 async def post_pinterest_test():
+    reload_runtime_config_from_env()
     return await run_pinterest_test(force=True)
 
 
 @router.post("/pinterest/configure")
-async def post_pinterest_configure():
+def post_pinterest_configure():
+    script = BASE_DIR / "configure.bat"
+    if not script.exists():
+        raise HTTPException(404, "configure.bat not found")
+
     try:
-        await pinterest_browser.open_login()
-    except RuntimeError as exc:
-        raise HTTPException(503, str(exc)) from exc
+        if sys.platform.startswith("win"):
+            subprocess.Popen(
+                ["cmd", "/c", str(script)],
+                cwd=str(BASE_DIR),
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+        else:
+            subprocess.Popen([str(script)], cwd=str(BASE_DIR))
     except Exception as exc:
-        raise HTTPException(503, "暂时无法打开 Pinterest 窗口。请检查浏览器安装和网络。") from exc
+        raise HTTPException(500, f"failed to start configure.bat: {type(exc).__name__}")
+
     return {
         "ok": True,
-        "message": "请在打开的 Pinterest 窗口登录，工作台会自动检测。",
+        "message": "已打开 Pinterest 配置窗口。完成配置后回到网页点击重新检测。",
     }

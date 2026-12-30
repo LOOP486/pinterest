@@ -2,7 +2,7 @@ from typing import List
 
 import httpx
 
-from ..config import PIXABAY_API_KEY
+from .. import config
 from .base import ImageResult, SearchAdapter
 
 ENDPOINT = "https://pixabay.com/api/"
@@ -12,14 +12,14 @@ class PixabayAdapter(SearchAdapter):
     name = "pixabay"
 
     async def search(self, query: str, limit: int = 5) -> List[ImageResult]:
-        if not PIXABAY_API_KEY:
+        if not config.PIXABAY_API_KEY:
             return []
         try:
             async with httpx.AsyncClient(timeout=15) as client:
                 resp = await client.get(
                     ENDPOINT,
                     params={
-                        "key": PIXABAY_API_KEY,
+                        "key": config.PIXABAY_API_KEY,
                         "q": query,
                         "per_page": max(limit, 3),
                         "image_type": "photo",

@@ -1293,87 +1293,15 @@
 
 <script>
 const $ = s => document.querySelector(s);
-const API_BASE_CANDIDATES = buildApiBaseCandidates();
-let activeApiBaseIdx = 0;
-
-function buildApiBaseCandidates() {
-  const out = [];
-  const host = (window.location.hostname || "").toLowerCase();
-  const protocol = window.location.protocol || "";
-  // Prefer same-origin first when page is served over http(s).
-  if (protocol === "http:" || protocol === "https:") out.push("");
-  // Local fallbacks for file:// or dev servers not proxying /api.
-  if (host === "127.0.0.1" || host === "localhost" || protocol === "file:") {
-    out.push("http://127.0.0.1:8000");
-    out.push("http://127.0.0.1:8010");
-    out.push("http://localhost:8000");
-    out.push("http://localhost:8010");
-  }
-  // Dedup while preserving order.
-  return [...new Set(out)];
-}
-
-function currentApiBase() {
-  return API_BASE_CANDIDATES[activeApiBaseIdx] || "";
-}
-
-function apiUrl(path) {
-  const base = currentApiBase();
-  return base ? base + path : path;
-}
-
-function fallbackApiBases() {
-  const order = [];
-  if (API_BASE_CANDIDATES[activeApiBaseIdx] !== undefined) {
-    order.push(API_BASE_CANDIDATES[activeApiBaseIdx]);
-  }
-  for (const b of API_BASE_CANDIDATES) {
-    if (!order.includes(b)) order.push(b);
-  }
-  if (!order.length) order.push("");
-  return order;
-}
-
-async function apiFetch(path, init) {
-  let lastErr = null;
-  const bases = fallbackApiBases();
-  for (let i = 0; i < bases.length; i++) {
-    const base = bases[i];
-    try {
-      const r = await fetch(base ? base + path : path, init);
-      if (r.ok) {
-        const idx = API_BASE_CANDIDATES.indexOf(base);
-        if (idx >= 0) activeApiBaseIdx = idx;
-        return r;
-      }
-      // If this candidate clearly isn't the backend, try next one.
-      if ((r.status === 404 || r.status === 405) && i < bases.length - 1) {
-        continue;
-      }
-      const idx = API_BASE_CANDIDATES.indexOf(base);
-      if (idx >= 0) activeApiBaseIdx = idx;
-      return r;
-    } catch (e) {
-      lastErr = e;
-    }
-  }
-  throw lastErr || new Error("Failed to fetch");
-}
-
-function assetUrl(url) {
-  if (!url) return url;
-  if (/^https?:\/\//i.test(url)) return url;
-  if (url.startsWith("//")) return window.location.protocol + url;
-  if (!url.startsWith("/")) return url;
-  const base = currentApiBase();
-  return base ? base + url : url;
-}
+// Never send credentials or repeat searches on another local port.
+const apiFetch = (path, init) => fetch(path, {...init, mode:"same-origin", redirect:"error"});
+const assetUrl = url => url;
 
 function prettyNetErr(prefix, err) {
   const msg = (err && err.message) ? err.message : String(err || "");
   if (/Failed to fetch|NetworkError/i.test(msg)) {
     const p = prefix ? `${prefix}失败` : "失败";
-    return `${p}：连接不到本地后端。请确认服务已启动（可用端口：8000 或 8010）`;
+    return `${p}：连接不到本地后端。请确认服务已启动，并从启动窗口给出的地址访问`;
   }
   if (prefix) return `${prefix}失败: ${msg}`;
   return `失败: ${msg}`;
@@ -1506,7 +1434,7 @@ function renderPinterestStatus() {
     text.textContent = "Pinterest 已登录";
   } else if (code === "cookie_loaded") {
     chip.classList.add("chip--status-warn");
-    text.textContent = "Pinterest 正在验证";
+    text.textContent = "Pinterest Cookie 已加载（待验证）";
   } else if (code === "network_error") {
     chip.classList.add("chip--status-warn");
     text.textContent = "Pinterest 网络异常";
@@ -1520,7 +1448,7 @@ function renderPinterestStatus() {
     text.textContent = "Pinterest 登录失效";
   } else {
     chip.classList.add("chip--status-warn");
-    text.textContent = "连接 Pinterest";
+    text.textContent = "Pinterest 未配置";
   }
 
   const attempts = Array.isArray(pin.attempts) ? pin.attempts : [];
@@ -1534,7 +1462,7 @@ function renderPinterestStatus() {
   const extra = [pin.last_error_code, pin.last_error].filter(Boolean).join(" / ");
   const action = code === "auth_ok"
     ? "点击重新检测 Pinterest 登录态"
-    : "点击打开 Pinterest 登录窗口";
+    : "点击打开 Pinterest 配置窗口";
   chip.title = [action, pin.message, `status=${code}`, detail, extra].filter(Boolean).join("\n");
 }
 
@@ -1632,28 +1560,6 @@ async function retestPinterestStatus() {
   }
 }
 
-async function waitForPinterestLogin() {
-  for (let attempt = 0; attempt < 18; attempt++) {
-    await new Promise(resolve => setTimeout(resolve, attempt ? 8000 : 3000));
-    try {
-      const response = await apiFetch("/api/pinterest/test", { method: "POST" });
-      if (!response.ok) continue;
-      const pin = await response.json();
-      appStatus = appStatus || {};
-      appStatus.pinterest = pin;
-      renderPinterestStatus();
-      if (pin.authenticated) {
-        showToast("Pinterest 已连接，可以搜图", "success");
-        return;
-      }
-      if (pin.status === "rate_limited") return;
-    } catch (_error) {
-      // Keep waiting during short interruptions while the sign-in window is open.
-    }
-  }
-  showToast("登录窗口已打开。完成登录后可再点 Pinterest 状态检测。");
-}
-
 async function openPinterestConfigure() {
   if (isOpeningPinterestConfigure) return;
   const pin = appStatus?.pinterest || {};
@@ -1671,7 +1577,6 @@ async function openPinterestConfigure() {
     if (!r.ok) throw new Error(await r.text());
     const payload = await r.json();
     showToast(payload.message || "已打开 Pinterest 配置窗口", "success");
-    await waitForPinterestLogin();
   } catch (e) {
     showToast(prettyNetErr("打开 Pinterest 配置", e), "error");
   } finally {
@@ -2207,38 +2112,41 @@ function makeCard(it, sid) {
   overlay.append(top, bottom);
   card.append(img, overlay);
 
-  // Toggle saved state (★ button or non-shift card click)
-  function toggleSave(e) {
+  async function update(changes) {
+    if (card.dataset.busy) return false;
+    card.dataset.busy = "1";
+    try {
+      const response = await apiFetch("/api/images/" + it.id, {
+        method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(changes)
+      });
+      if (!response.ok) throw new Error("无法保存图片状态");
+      return true;
+    } catch (err) {
+      showToast(prettyNetErr("更新图片",err), "error");
+      return false;
+    } finally {
+      delete card.dataset.busy;
+    }
+  }
+  async function toggleSave(e) {
     e?.stopPropagation();
-    if (card.classList.contains("removing")) return;
-    const newFav = !it.favorited;
-    it.favorited = newFav;
+    const next = !it.favorited;
+    if (card.classList.contains("removing") || !await update({favorited:next}) || currentSid !== sid) return;
+    it.favorited = next;
     imageMap[it.id] = it;
-    card.dataset.state = newFav ? "saved" : "default";
+    card.dataset.state = next ? "saved" : "default";
     syncToolbar();
     syncSavedChip();
-    apiFetch("/api/images/" + it.id, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ favorited: newFav }),
-    }).catch(() => {});
   }
-
-  // Discard (✕ button or Shift+click card)
-  function discard(e) {
+  async function discard(e) {
     e?.stopPropagation();
-    if (card.classList.contains("removing")) return;
+    if (card.classList.contains("removing") || !await update({discarded:true}) || currentSid !== sid) return;
     card.dataset.state = "discarded";
     card.classList.add("removing");
     delete imageMap[it.id];
     syncToolbar();
     syncSavedChip();
     setTimeout(() => card.remove(), 220);
-    apiFetch("/api/images/" + it.id, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ discarded: true }),
-    }).catch(() => {});
   }
 
   saveBtn.onclick = toggleSave;
@@ -2279,14 +2187,23 @@ if (document.body.classList.contains("welcome")) {
 }
 
 // Static toolbar buttons
-$("#btn-export-saved").onclick = () => {
+async function downloadZip(favorites) {
   if (!currentSid) return;
-  location.href = apiUrl("/api/searches/" + currentSid + "/export");
-};
-$("#btn-export-all").onclick = () => {
-  if (!currentSid) return;
-  location.href = apiUrl("/api/searches/" + currentSid + "/export?only_favorites=false");
-};
+  const sid = currentSid;
+  try {
+    const res = await apiFetch("/api/searches/" + sid + "/export?only_favorites=" + favorites);
+    if (!res.ok) throw new Error((await res.json()).detail || "未能导出");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await res.blob());
+    link.download = "search_" + sid + ".zip";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  } catch (err) {
+    showToast(prettyNetErr("导出",err), "error");
+  }
+}
+$("#btn-export-saved").onclick = () => downloadZip(true);
+$("#btn-export-all").onclick = () => downloadZip(false);
 $("#btn-similar").onclick = findSimilar;
 $("#chip-ai").onclick = openAiConfigure;
 $("#keyword-ai-label").onclick = openAiConfigure;

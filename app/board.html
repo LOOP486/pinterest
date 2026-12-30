@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>参考图版</title>
+<style>
+*{box-sizing:border-box}
+body{--bg:#f6f6f9;--card:white;--ink:#1e1d27;--sub:#656377;--line:#e2e2eb;--accent:#6550ce;
+margin:0;color:var(--ink);background:var(--bg);font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+body.dark{--bg:#121218;--card:#1e1e28;--ink:#f1f0fa;--sub:#b4b2c5;--line:#333342;--accent:#bbadff;color-scheme:dark}
+header,nav,main{width:min(92%,1700px);margin:auto}
+header{padding:40px 0 22px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:clamp(26px,4vw,46px);line-height:1.25;letter-spacing:-.025em;margin:.25em 0 0;overflow-wrap:anywhere}
+small{letter-spacing:.14em;font-weight:600;color:var(--accent)}
+nav{display:flex;gap:9px;flex-wrap:wrap;border-top:1px solid var(--line);padding:19px 0 25px}
+button,a{font:inherit;cursor:pointer}
+button{background:var(--card);color:inherit;border:1px solid var(--line);border-radius:24px;padding:7px 16px;overflow-wrap:anywhere}
+button:hover,button:focus-visible{border-color:var(--accent)}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#theme{flex-shrink:0}
+main{columns:290px;column-gap:18px;padding-bottom:40px}
+article{break-inside:avoid;display:inline-block;width:100%;overflow:hidden;background:var(--card);border-radius:16px;
+border:1px solid var(--line);margin:0 0 16px;vertical-align:top}
+.open{width:100%;display:block;border:0;padding:0;overflow:hidden;border-radius:0;cursor:zoom-in}
+img{display:block;width:100%;height:auto}
+.info{padding:14px 17px 16px;overflow-wrap:anywhere}
+.info div{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;color:var(--accent)}
+a{color:inherit;text-decoration:none;flex-shrink:0}
+a:hover{text-decoration:underline}
+h2{font-size:16px;line-height:1.45;margin:6px 0 0}
+p{color:var(--sub);margin:6px 0 0;white-space:pre-wrap}
+dialog{color:inherit;background:var(--card);border:0;border-radius:18px;padding:0;width:fit-content;max-width:95vw;max-height:94dvh}
+dialog::backdrop{background:#080811d9}
+dialog img{max-height:72dvh;max-width:92vw;width:auto;margin:auto;object-fit:contain}
+dialog .info{max-width:min(85vw,780px)}
+#close{position:absolute;top:12px;right:12px;box-shadow:0 2px 16px #08081144}
+@media(max-width:600px){header{padding-top:22px}nav{gap:6px}button{font-size:14px;padding:6px 12px}}
+</style>
+<body>
+<header><div><small id="count"></small><h1></h1></div><button id="theme"></button></header>
+<nav aria-label="设计维度"></nav>
+<main></main>
+<dialog><button id="close">关闭 ×</button><img alt=""><section></section></dialog>
+<script id="board" type="application/json"><!--BOARD--></script>
+<script>
+"use strict";
+const $ = q => document.querySelector(q);
+const board = JSON.parse($("#board").textContent);
+document.title = $("h1").textContent = board.title;
+$("#count").textContent = "参考图版  /  " + board.items.length + " 张";
+function theme(dark) {
+  document.body.classList.toggle("dark",dark);
+  $("#theme").textContent = dark ? "☀ 浅色" : "☾ 深色";
+}
+theme(matchMedia("(prefers-color-scheme:dark)").matches);
+$("#theme").onclick = () => theme(!document.body.classList.contains("dark"));
+function element(tag,text) {
+  const node = document.createElement(tag);
+  if(text) node.textContent = text;
+  return node;
+}
+const modal = $("dialog");
+$("#close").onclick = () => modal.close();
+modal.onclick = e => { if(e.target === modal) modal.close(); };
+function card(item) {
+  const article = element("article"), open = element("button"), img = element("img");
+  open.className = "open";
+  img.src = item.image;
+  img.alt = item.title || item.category;
+  open.setAttribute("aria-label","放大查看 " + img.alt);
+  open.append(img);
+  const info = element("div"), line = element("div");
+  info.className = "info";
+  line.append(element("strong",item.category));
+  if (/^https?:\/\//i.test(item.page_url)) {
+    const link = element("a",item.source + " ↗");
+    link.href = item.page_url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    line.append(link);
+  } else line.append(element("span",item.source === "local" ? "本地图库" : item.source));
+  info.append(line,element("h2",item.title || item.query));
+  if(item.reason) info.append(element("p",item.reason));
+  open.onclick = () => {
+    $("dialog img").src = img.src;
+    $("dialog img").alt = img.alt;
+    $("dialog section").replaceChildren(info.cloneNode(true));
+    modal.showModal();
+  };
+  article.append(open,info);
+  return article;
+}
+const categories = new Set(board.items.map(i=>i.category));
+for(const category of [null,...categories]) {
+  const items = board.items.filter(i=>category === null || category === i.category);
+  const tab = element("button",(category ?? "全部") + "  " + items.length);
+  tab.onclick = () => {
+    for (const b of $("nav").children) b.setAttribute("aria-pressed",String(b===tab));
+    $("main").replaceChildren(...items.map(card));
+  };
+  $("nav").append(tab);
+}
+$("nav button").click();
+</script>
+</body>
+</html>
