@@ -17,7 +17,7 @@ python -m venv .venv
 原有的 [Windows 启动器](启动工具.bat)、[macOS 启动器](启动工具.command) 和 [Python 启动脚本](start.py) 仍可用于启动网页。macOS 和 Linux 也可运行 `python3 start.py`。这些入口会在首次运行或依赖变化后自动安装依赖。0.6.0 的交互式 Pinterest 配置向导仅适用于 Windows，不会自动沿用 v2 的浏览器登录状态。
 
 - **只用本地图**时，可以跳过配置向导，将获准使用的 JPG、PNG、WebP 放到 `data/library/`。没有登录也能导入、筛选和导出。
-- **需要 Pinterest** 时，在配置向导的 Pinterest 步骤输入 `L`，在可见的专用浏览器窗口亲自登录并完成验证码或其他验证。向导也保留由你选择的现有浏览器检测。登录失败时重新运行向导。旧发行包的个人配置和数据不会自动迁移。
+- **需要 Pinterest** 时，在 Pinterest 步骤按 Enter，先检测 Chrome 或默认浏览器，联网验证成功后保存到本机。提示文件被占用时，可完全退出 Chrome 后按 Enter 重试。检测不到或需要人工验证时，再输入 `L` 打开独立的专用窗口登录。旧发行包的个人配置和数据不会自动迁移。
 - 本机 `.env` 以明文保存本地配置，请保护当前 Windows 账户和这个目录。不要把它、浏览器目录、Cookie 或 API Key 发给模型、贴到客户端 JSON、截图、日志或 Git。公开模板见 [.env.example](.env.example)。更详细的网页设置见 [CONFIG_GUIDE.md](CONFIG_GUIDE.md)。
 
 ## 我自己在网页里选图

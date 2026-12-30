@@ -11,6 +11,9 @@ STATUS_COOKIE_MISSING = "cookie_missing"
 STATUS_COOKIE_LOADED = "cookie_loaded"
 STATUS_AUTH_OK = "auth_ok"
 STATUS_AUTH_FAILED = "auth_failed"
+STATUS_UNAUTHENTICATED = "unauthenticated"
+STATUS_ENDPOINT_CHANGED = "endpoint_changed"
+ENDPOINT_CHANGED_MESSAGE = "Pinterest 接口返回 404，可能是接口路径已变化。"
 STATUS_COOKIE_EXPIRED = "cookie_expired"
 STATUS_NETWORK_ERROR = "network_error"
 STATUS_PARSER_ERROR = "parser_error"
@@ -48,7 +51,9 @@ def _base_message_for_status(status: str) -> str:
         STATUS_COOKIE_MISSING: ".env 中缺少 PINTEREST_SESS，Pinterest 未启用。",
         STATUS_COOKIE_LOADED: "已读取 Pinterest Cookie，等待连通性验证。",
         STATUS_AUTH_OK: "Pinterest 登录态有效。",
-        STATUS_AUTH_FAILED: "Pinterest 登录态无效。",
+        STATUS_AUTH_FAILED: "请检查 Pinterest 登录或验证要求。",
+        STATUS_UNAUTHENTICATED: "Pinterest 尚未登录。",
+        STATUS_ENDPOINT_CHANGED: ENDPOINT_CHANGED_MESSAGE,
         STATUS_COOKIE_EXPIRED: "Pinterest Cookie 可能已过期。",
         STATUS_NETWORK_ERROR: "Pinterest 网络请求失败。",
         STATUS_PARSER_ERROR: "Pinterest 返回结构解析失败。",

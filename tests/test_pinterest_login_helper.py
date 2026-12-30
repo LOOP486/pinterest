@@ -162,6 +162,7 @@ class PinterestLoginHelperTest(unittest.TestCase):
 
         self.assertEqual("SECRET", self.helper.extract_pinterest_session_from_cookies(cookies))
         self.assertTrue(create.call_args.kwargs.get("suppress_origin"))
+        self.assertIn("127.0.0.1", create.call_args.kwargs["http_no_proxy"])
         self.assertEqual("Network.getCookies", fake_ws.sent[1]["method"])
         self.assertEqual([self.helper.PINTEREST_URL], fake_ws.sent[1]["params"]["urls"])
 
@@ -327,6 +328,7 @@ class PinterestLoginHelperTest(unittest.TestCase):
         fake_pinterest = types.ModuleType("app.adapters.pinterest")
         fake_pinterest.PinterestAdapter = _Adapter
         fake_config = types.ModuleType("app.config")
+        fake_config.PINTEREST_SESS = ""
 
         with patch.dict(
             "sys.modules",

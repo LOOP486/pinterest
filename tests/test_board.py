@@ -100,6 +100,7 @@ def test_paths_and_offline_content():
         ((403, {}), "user_login_required"),
         ((302, {}), "user_login_required"),
         ((429, {}), "stop"),
+        ((404, {}), "stop"),
         ((200, {"client_context": {"is_authenticated": False}}), "user_login_required"),
         ((200, {"challenge": True}), "user_login_required"),
         ((200, "<html>captcha</html>"), "user_login_required"),
@@ -118,7 +119,7 @@ def test_challenge_stops_remaining_queries(monkeypatch, response, action):
         calls.append(url)
         if len(calls) == 1:
             return httpx.Response(
-                200, json={"resource_response": {"data": {"user": {"id": "fake"}}}}
+                200, json={"client_context": {"is_authenticated": True}, "resource_response": {"data": {}}}
             )
         code, body = response
         if isinstance(body, str):
@@ -196,9 +197,9 @@ def test_mock_pinterest_search_to_offline_board(monkeypatch):
             assert "cookie" not in request.headers
             return httpx.Response(200, content=png.getvalue())
         assert request.url.host == "www.pinterest.com"
-        if "UserSessionResource" in request.url.path:
+        if "UserSettingsResource" in request.url.path:
             return httpx.Response(
-                200, json={"resource_response": {"data": {"user": {"id": "fake"}}}}
+                200, json={"client_context": {"is_authenticated": True}, "resource_response": {"data": {}}}
             )
         item = {
             "id": "120",

@@ -69,6 +69,10 @@ class CheckPinterestAuthScriptTest(unittest.TestCase):
         stdout, stderr = io.StringIO(), io.StringIO()
         with (
             patch.object(self.mod, "detect_pinterest_session", return_value=result),
+            patch.object(
+                self.mod, "_validate_pinterest_auth",
+                return_value={"authenticated": True, "status": "auth_ok"},
+            ) as validate,
             patch("app.config.update_dotenv_values") as save,
             patch("sys.argv", ["check_pinterest_auth.py", "--save-local", "--json"]),
             patch("sys.stdout", stdout),
@@ -76,6 +80,7 @@ class CheckPinterestAuthScriptTest(unittest.TestCase):
         ):
             rc = self.mod.main()
         self.assertEqual(0, rc)
+        validate.assert_called_once_with("FAKE_TEST_MARKER")
         save.assert_called_once_with({"PINTEREST_SESS": "FAKE_TEST_MARKER"})
         self.assertNotIn("FAKE_TEST_MARKER", stdout.getvalue() + stderr.getvalue())
 

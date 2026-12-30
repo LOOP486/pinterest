@@ -1443,9 +1443,16 @@ function renderPinterestStatus() {
     text.textContent = "Pinterest 请求受限";
   } else if (code === "disabled") {
     text.textContent = "Pinterest 已禁用";
+  } else if (code === "unauthenticated" || code === "endpoint_changed" || code === "parser_error") {
+    chip.classList.add("chip--status-warn");
+    text.textContent = {
+      unauthenticated: "Pinterest 尚未登录",
+      endpoint_changed: "Pinterest 接口返回 404",
+      parser_error: "Pinterest 响应异常"
+    }[code];
   } else if (code === "cookie_expired" || code === "auth_failed") {
     chip.classList.add("chip--status-warn");
-    text.textContent = "Pinterest 登录失效";
+    text.textContent = "Pinterest 需检查登录或验证";
   } else {
     chip.classList.add("chip--status-warn");
     text.textContent = "Pinterest 未配置";

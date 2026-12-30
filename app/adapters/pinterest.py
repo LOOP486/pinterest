@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import time
+import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote
@@ -14,6 +15,9 @@ import httpx
 
 from .base import ImageResult, SearchAdapter
 from ..runtime_status import (
+    ENDPOINT_CHANGED_MESSAGE,
+    STATUS_ENDPOINT_CHANGED,
+    STATUS_UNAUTHENTICATED,
     STATUS_AUTH_FAILED,
     STATUS_AUTH_OK,
     STATUS_COOKIE_EXPIRED,
@@ -34,14 +38,14 @@ UA = (
 )
 SEARCH_ENDPOINT = "https://www.pinterest.com/resource/BaseSearchResource/get/"
 RELATED_ENDPOINT = "https://www.pinterest.com/resource/RelatedPinFeedResource/get/"
-SESSION_ENDPOINT = "https://www.pinterest.com/resource/UserSessionResource/get/"
+SESSION_ENDPOINT = "https://www.pinterest.com/resource/UserSettingsResource/get/"
 
 
 def _cookies() -> dict:
     from .. import config
 
     if config.PINTEREST_SESS:
-        return {"_pinterest_sess": config.PINTEREST_SESS, "_auth": "1"}
+        return {"_pinterest_sess": config.PINTEREST_SESS}
     return {}
 
 
@@ -81,12 +85,20 @@ def _age_seconds(iso_text: Optional[str]) -> float:
 
 
 def _classify_http_status(status_code: int) -> Tuple[str, str, str]:
-    if 300 <= status_code < 400 or status_code in (401, 403):
+    if status_code == 404:
+        return STATUS_ENDPOINT_CHANGED, "http_404", ENDPOINT_CHANGED_MESSAGE
+    if status_code == 401:
+        return STATUS_UNAUTHENTICATED, "auth_http_401", "Pinterest 尚未登录。"
+    if status_code == 403:
+        return STATUS_AUTH_FAILED, "auth_http_403", "Pinterest 拒绝访问，请在可见窗口检查是否需要验证。"
+    if 300 <= status_code < 400:
         return (
             STATUS_COOKIE_EXPIRED,
             "auth_http_" + str(status_code),
             "Pinterest 拒绝了当前登录态，请在可见的专用登录窗口重新登录或完成验证。",
         )
+    if status_code == 407:
+        return STATUS_NETWORK_ERROR, "proxy_auth", "代理需要认证，请检查代理或网络配置。"
     if status_code == 429:
         return (
             STATUS_RATE_LIMITED,
@@ -105,6 +117,8 @@ def _classify_http_status(status_code: int) -> Tuple[str, str, str]:
             "http_" + str(status_code),
             f"Pinterest 返回 HTTP {status_code}。",
         )
+    if status_code != 200:
+        return STATUS_PARSER_ERROR, f"http_{status_code}", "Pinterest 未返回预期的响应。"
     return STATUS_AUTH_OK, "", "Pinterest 请求成功。"
 
 
@@ -165,15 +179,43 @@ def _walk_pins(obj, out: list, exclude_id: Optional[str], seen: set) -> None:
             _walk_pins(v, out, exclude_id, seen)
 
 
+def _pinterest_client(headers: dict) -> httpx.AsyncClient:
+    # HTTPX uses urllib.getproxies(). Even NO_PROXY alone can mask the entire
+    # Windows registry mapping. Fill only a missing HTTPS route for this host.
+    host = "www.pinterest.com"
+    env = urllib.request.getproxies_environment()
+    registry = getattr(urllib.request, "getproxies_registry", None)
+    options = {}
+    if registry and not (env.get("https") or env.get("all")):
+        if urllib.request.proxy_bypass_environment(
+            host + ":443", env
+        ) or urllib.request.proxy_bypass_registry(host):
+            options["mounts"] = {"https://" + host: None}
+        elif env:
+            proxy = registry().get("https")
+            if proxy:
+                options["proxy"] = proxy
+    return httpx.AsyncClient(
+        trust_env=True,
+        timeout=httpx.Timeout(connect=12, read=25, write=10, pool=10),
+        headers=headers,
+        cookies=_cookies(),
+        follow_redirects=False,
+        **options,
+    )
+
+
 def _network_error(exc: Exception) -> Tuple[str, str, str]:
-    if isinstance(exc, (httpx.TimeoutException,)):
-        return STATUS_NETWORK_ERROR, "timeout", "Pinterest 请求超时。"
-    if isinstance(exc, (httpx.RequestError,)):
-        return STATUS_NETWORK_ERROR, "request_error", "Pinterest 网络连接失败。"
-    return STATUS_NETWORK_ERROR, type(exc).__name__, "Pinterest 请求失败。"
+    if isinstance(exc, httpx.TimeoutException):
+        return STATUS_NETWORK_ERROR, "timeout", "Pinterest 请求超时，请检查代理或网络后重试。"
+    if isinstance(exc, httpx.ProxyError):
+        return STATUS_NETWORK_ERROR, "proxy_error", "无法连接代理，请检查代理或网络后重试。"
+    if isinstance(exc, httpx.RequestError):
+        return STATUS_NETWORK_ERROR, "request_error", "无法连接 Pinterest，请检查代理或网络后重试。"
+    return STATUS_NETWORK_ERROR, type(exc).__name__, "Pinterest 请求失败，请检查代理或网络配置。"
 
 
-def _requires_login(data: dict) -> bool:
+def _requires_login(data: dict, *, check_anonymous: bool = True) -> bool:
     if not isinstance(data, dict):
         return True
     rr = data.get("resource_response") or {}
@@ -193,7 +235,7 @@ def _requires_login(data: dict) -> bool:
     )
     payload = rr.get("data")
     return (
-        context.get("is_authenticated") is False
+        (check_anonymous and context.get("is_authenticated") is False)
         or bool(rr.get("error"))
         or bool(data.get("error"))
         or rr.get("status") == "failure"
@@ -299,6 +341,8 @@ class PinterestAdapter(SearchAdapter):
             if age <= max_age_sec and cached_status in {
                 STATUS_AUTH_OK,
                 STATUS_AUTH_FAILED,
+                STATUS_UNAUTHENTICATED,
+                STATUS_ENDPOINT_CHANGED,
                 STATUS_COOKIE_EXPIRED,
                 STATUS_NETWORK_ERROR,
                 STATUS_PARSER_ERROR,
@@ -308,23 +352,18 @@ class PinterestAdapter(SearchAdapter):
 
         started = time.perf_counter()
         params = {
-            "source_url": "/",
+            "source_url": "/settings/",
             "data": json.dumps({"options": {}, "context": {}}, separators=(",", ":")),
         }
         try:
-            async with httpx.AsyncClient(
-                timeout=httpx.Timeout(connect=5.0, read=8.0, write=5.0, pool=5.0),
-                headers=_headers("https://www.pinterest.com/"),
-                cookies=_cookies(),
-                follow_redirects=False,
-            ) as client:
+            async with _pinterest_client(_headers("https://www.pinterest.com/settings/")) as client:
                 resp = await client.get(SESSION_ENDPOINT, params=params)
             elapsed = int((time.perf_counter() - started) * 1000)
             if resp.status_code != 200:
                 status, error_code, message = _classify_http_status(resp.status_code)
                 return update_pinterest_status(
                     status=status,
-                    authenticated=(status == STATUS_AUTH_OK),
+                    authenticated=False,
                     message=message,
                     error_code=error_code,
                     http_status=resp.status_code,
@@ -346,46 +385,25 @@ class PinterestAdapter(SearchAdapter):
                     checked=True,
                 )
 
-            if _requires_login(data):
-                return update_pinterest_status(
-                    status=STATUS_AUTH_FAILED,
-                    authenticated=False,
-                    message="请在专用登录窗口重新登录或完成验证。",
-                    error_code="login_required",
-                    checked=True,
-                )
-            payload = (data.get("resource_response") or {}).get("data")
-            user: Dict[str, Any] = {}
-            if isinstance(payload, dict):
-                if isinstance(payload.get("user"), dict):
-                    user = payload.get("user") or {}
-                else:
-                    user = payload
-            user_id = str(
-                user.get("id")
-                or user.get("user_id")
-                or user.get("username")
-                or user.get("full_name")
-                or ""
-            ).strip()
-            if user_id:
-                return update_pinterest_status(
-                    status=STATUS_AUTH_OK,
-                    authenticated=True,
-                    message="Pinterest 登录态有效。",
-                    error_code="",
-                    error_text="",
-                    http_status=resp.status_code,
-                    duration_ms=elapsed,
-                    checked=True,
-                )
-
+            # Settings belong to the current account. An arbitrary payload ID
+            # or a 200 alone is not evidence that the visitor signed in.
+            context = data.get("client_context") if isinstance(data, dict) else None
+            resource = data.get("resource_response") if isinstance(data, dict) else None
+            signed_in = context.get("is_authenticated") if isinstance(context, dict) else None
+            if _requires_login(data, check_anonymous=False):
+                status, code, message = STATUS_AUTH_FAILED, "login_required", "请在专用登录窗口检查登录与验证。"
+            elif signed_in is False:
+                status, code, message = STATUS_UNAUTHENTICATED, "anonymous", "Pinterest 尚未登录。"
+            elif signed_in is True and isinstance(resource, dict) and isinstance(resource.get("data"), dict):
+                status, code, message = STATUS_AUTH_OK, "", "Pinterest 登录态有效。"
+            else:
+                status, code, message = STATUS_PARSER_ERROR, "session_unknown", "Pinterest 未返回可确认登录状态的响应。"
             return update_pinterest_status(
-                status=STATUS_AUTH_FAILED,
-                authenticated=False,
-                message="读取到 PINTEREST_SESS，但 Pinterest 未确认登录态。",
-                error_code="session_missing_user",
-                error_text="session_missing_user",
+                status=status,
+                authenticated=status == STATUS_AUTH_OK,
+                message=message,
+                error_code=code,
+                error_text="",
                 http_status=resp.status_code,
                 duration_ms=elapsed,
                 checked=True,
@@ -436,14 +454,8 @@ class PinterestAdapter(SearchAdapter):
         }
         started = time.perf_counter()
         try:
-            async with httpx.AsyncClient(
-                timeout=httpx.Timeout(connect=5.0, read=12.0, write=8.0, pool=5.0),
-                headers=_headers(
-                    f"https://www.pinterest.com/search/pins/?q={quote(query)}"
-                ),
-                cookies=_cookies(),
-                follow_redirects=False,
-            ) as client:
+            headers = _headers(f"https://www.pinterest.com/search/pins/?q={quote(query)}")
+            async with _pinterest_client(headers) as client:
                 resp = await client.get(SEARCH_ENDPOINT, params=params)
             elapsed = int((time.perf_counter() - started) * 1000)
             if resp.status_code != 200:
@@ -460,6 +472,10 @@ class PinterestAdapter(SearchAdapter):
             try:
                 data = resp.json()
             except Exception as exc:
+                if b"captcha" in resp.content.lower():
+                    return self._stop(
+                        STATUS_AUTH_FAILED, "captcha", "请在专用登录窗口完成人工验证。"
+                    )
                 return [], {
                     "status": STATUS_PARSER_ERROR,
                     "error_code": type(exc).__name__,
@@ -481,10 +497,12 @@ class PinterestAdapter(SearchAdapter):
                 "skipped": False,
             }
 
-        if _requires_login(data):
+        if _requires_login(data, check_anonymous=False):
             return self._stop(
                 STATUS_AUTH_FAILED, "login_required", "请在专用登录窗口检查登录与验证。"
             )
+        if (data.get("client_context") or {}).get("is_authenticated") is False:
+            return self._stop(STATUS_UNAUTHENTICATED, "anonymous", "Pinterest 尚未登录。")
         payload = (data.get("resource_response") or {}).get("data")
         if not isinstance(payload, dict) or not isinstance(
             payload.get("results"), list
@@ -535,12 +553,7 @@ class PinterestAdapter(SearchAdapter):
             "data": json.dumps(options, separators=(",", ":")),
         }
         try:
-            async with httpx.AsyncClient(
-                timeout=httpx.Timeout(connect=5.0, read=10.0, write=8.0, pool=5.0),
-                headers=_headers(f"https://www.pinterest.com/pin/{pin_id}/"),
-                cookies=_cookies(),
-                follow_redirects=False,
-            ) as client:
+            async with _pinterest_client(_headers(f"https://www.pinterest.com/pin/{pin_id}/")) as client:
                 resp = await client.get(RELATED_ENDPOINT, params=params)
             if resp.status_code != 200:
                 self._stop(*_classify_http_status(resp.status_code))
@@ -573,12 +586,7 @@ class PinterestAdapter(SearchAdapter):
     async def _related_via_html(self, pin_id: str, limit: int) -> List[ImageResult]:
         url = f"https://www.pinterest.com/pin/{pin_id}/"
         try:
-            async with httpx.AsyncClient(
-                timeout=httpx.Timeout(connect=5.0, read=12.0, write=8.0, pool=5.0),
-                headers=_html_headers("https://www.pinterest.com/"),
-                cookies=_cookies(),
-                follow_redirects=False,
-            ) as client:
+            async with _pinterest_client(_html_headers("https://www.pinterest.com/")) as client:
                 resp = await client.get(url)
             if resp.status_code != 200:
                 self._stop(*_classify_http_status(resp.status_code))

@@ -13,10 +13,14 @@ class PinterestAuthTest(unittest.TestCase):
     def _detect(self, browser_cookie3_module):
         from app.pinterest_auth import detect_pinterest_session
 
-        with patch.dict("sys.modules", {"browser_cookie3": browser_cookie3_module}):
+        with (
+            patch.dict("sys.modules", {"browser_cookie3": browser_cookie3_module}),
+            patch("app.pinterest_auth.default_browser", return_value=None),
+            patch("app.pinterest_auth.chrome_access_status", return_value="available"),
+        ):
             return detect_pinterest_session()
 
-    def test_detect_uses_chrome_when_edge_fails(self):
+    def test_detect_uses_chrome_before_edge(self):
         fake = types.SimpleNamespace()
 
         def edge(**_kwargs):
@@ -42,14 +46,11 @@ class PinterestAuthTest(unittest.TestCase):
 
         data = self._detect(fake)
 
-        self.assertTrue(data["authenticated"])
+        self.assertFalse(data["authenticated"])
+        self.assertEqual("cookie_loaded", data["status"])
         self.assertEqual("chrome", data["source"])
         self.assertEqual("SECRET_COOKIE", data["session"])
-        self.assertGreaterEqual(len(data["attempts"]), 2)
-        self.assertEqual("edge", data["attempts"][0]["browser"])
-        self.assertFalse(data["attempts"][0]["ok"])
-        self.assertEqual("chrome", data["attempts"][1]["browser"])
-        self.assertTrue(data["attempts"][1]["ok"])
+        self.assertEqual(["chrome"], [a["browser"] for a in data["attempts"]])
         self.assertNotIn("SECRET_COOKIE", str(data["attempts"]))
 
     def test_detect_returns_all_attempts_when_no_cookie(self):
@@ -82,7 +83,7 @@ class PinterestAuthTest(unittest.TestCase):
         self.assertIsNone(data["source"])
         self.assertEqual("", data["session"])
         self.assertEqual(
-            ["edge", "chrome", "firefox", "brave", "chromium"],
+            ["chrome", "edge", "firefox", "brave", "chromium"],
             [item["browser"] for item in data["attempts"]],
         )
         self.assertTrue(all(item["ok"] is False for item in data["attempts"]))

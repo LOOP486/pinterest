@@ -22,6 +22,8 @@ from .db import connect
 from .llm import expand_queries
 from .runtime_status import (
     STATUS_AUTH_FAILED,
+    STATUS_ENDPOINT_CHANGED,
+    STATUS_UNAUTHENTICATED,
     STATUS_AUTH_OK,
     STATUS_COOKIE_EXPIRED,
     STATUS_COOKIE_MISSING,
@@ -222,6 +224,8 @@ def _sync_runtime_source_rows(source_rows: Dict[str, Dict[str, Any]]) -> None:
         STATUS_COOKIE_MISSING,
         STATUS_NOT_CONFIGURED,
         STATUS_AUTH_FAILED,
+        STATUS_ENDPOINT_CHANGED,
+        STATUS_UNAUTHENTICATED,
         STATUS_COOKIE_EXPIRED,
         STATUS_NETWORK_ERROR,
         STATUS_PARSER_ERROR,

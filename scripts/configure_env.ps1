@@ -80,106 +80,25 @@ function Get-BrowserLabel {
 function Invoke-PinterestDetection {
     param([string]$PythonExe)
 
-    if (-not (Test-Path -LiteralPath $PinterestCheckScript)) {
-        return @{
-            authenticated = $false
-            source = $null
-            attempts = @(
-                @{
-                    browser = "checker"
-                    label = "Checker Script"
-                    ok = $false
-                    error = "missing_check_script"
-                }
-            )
-            exit_code = 1
-            error = "missing_check_script"
-        }
-    }
-
     try {
-        $raw = & $PythonExe $PinterestCheckScript --json 2>&1
-        $exitCode = $LASTEXITCODE
+        $raw = & $PythonExe $PinterestCheckScript --json --detect-validate --save-local
+        $obj = ($raw | Out-String).Trim() | ConvertFrom-Json -ErrorAction Stop
+        if (-not $obj.status) { throw "missing_status" }
     }
     catch {
         return @{
             authenticated = $false
-            source = $null
-            attempts = @(
-                @{
-                    browser = "checker"
-                    label = "Checker Script"
-                    ok = $false
-                    error = "invoke_failed: $($_.Exception.GetType().Name)"
-                }
-            )
-            exit_code = 1
-            error = "invoke_failed"
+            attempts = @()
+            status = "checker_error"
+            message = "登录检测脚本未能返回有效结果，请检查 Python 环境或重新运行配置。"
         }
     }
-
-    $rawText = ($raw | Out-String).Trim()
-    if (-not $rawText) {
-        return @{
-            authenticated = $false
-            source = $null
-            attempts = @(
-                @{
-                    browser = "checker"
-                    label = "Checker Script"
-                    ok = $false
-                    error = "empty_output"
-                }
-            )
-            exit_code = $exitCode
-            error = "empty_output"
-        }
-    }
-
-    try {
-        $obj = $rawText | ConvertFrom-Json -ErrorAction Stop
-    }
-    catch {
-        return @{
-            authenticated = $false
-            source = $null
-            attempts = @(
-                @{
-                    browser = "checker"
-                    label = "Checker Script"
-                    ok = $false
-                    error = "invalid_json"
-                }
-            )
-            exit_code = $exitCode
-            error = "invalid_json"
-        }
-    }
-
-    $attempts = @()
-    foreach ($item in @($obj.attempts)) {
-        $browser = [string]$item.browser
-        if (-not $browser) {
-            $browser = "unknown"
-        }
-        $label = [string]$item.label
-        if (-not $label) {
-            $label = Get-BrowserLabel $browser
-        }
-        $attempts += @{
-            browser = $browser
-            label = $label
-            ok = [bool]$item.ok
-            error = [string]$item.error
-        }
-    }
-
     return @{
         authenticated = [bool]$obj.authenticated
         source = [string]$obj.source
-        attempts = $attempts
-        exit_code = $exitCode
-        error = ""
+        attempts = @($obj.attempts)
+        status = [string]$obj.status
+        message = [string]$obj.message
     }
 }
 
@@ -248,51 +167,34 @@ function Invoke-PinterestLoginHelper {
     }
 }
 
-function Get-PinterestSessionForSave {
-    param([string]$PythonExe)
-
-    try {
-        $raw = & $PythonExe $PinterestCheckScript --json --save-local
-        $rawText = ($raw | Out-String).Trim()
-        if (-not $rawText) {
-            return @{ authenticated = $false; source = $null; session = "" }
-        }
-        $obj = $rawText | ConvertFrom-Json -ErrorAction Stop
-        return @{
-            authenticated = [bool]$obj.authenticated
-            source = [string]$obj.source
-            session = [string](Read-ExistingEnv $EnvPath)["PINTEREST_SESS"]
-        }
-    }
-    catch {
-        return @{ authenticated = $false; source = $null; session = "" }
-    }
-}
-
 function Format-PinterestAttempt {
-    param([hashtable]$Attempt)
+    param($Attempt)
 
-    $label = $Attempt["label"]
+    $label = $Attempt.label
     if (-not $label) {
-        $label = Get-BrowserLabel $Attempt["browser"]
+        $label = Get-BrowserLabel $Attempt.browser
     }
-    if ($Attempt["ok"]) {
-        return "  ${label}: 已登录"
+    if ($Attempt.ok) {
+        return "  ${label}: 已读取登录信息"
     }
 
-    $err = [string]$Attempt["error"]
+    $err = [string]$Attempt.error
     if (-not $err -or $err -eq "cookie_not_found") {
         return "  ${label}: 未找到 Cookie"
     }
-    if ($err -eq "unsupported") {
-        return "  ${label}: 未安装或未找到 Cookie"
+    if ($err -in @("unsupported", "missing_profile")) {
+        return "  ${label}: 未找到浏览器资料"
     }
-    if ($err -match "RequiresAdminError") {
-        return "  ${label}: 读取失败：RequiresAdminError"
+    if ($err -eq "in_use") {
+        return "  ${label}: 浏览器正在占用文件。可完全退出该浏览器后按 Enter 重试。"
     }
-    if ($err -eq "missing_check_script") {
-        return "  ${label}: 检测脚本缺失"
+    if ($err -in @("unreadable", "RequiresAdminError")) {
+        return "  ${label}: 文件被占用或无权读取。可退出该浏览器后重试，无需提权。"
     }
+    if ($err -eq "encryption" -and $Attempt.browser -eq "chrome") {
+        return "  ${label}: 登录信息受加密保护，可能是 Windows Chrome 的应用绑定加密（App-Bound Encryption）。请用专用窗口登录。"
+    }
+    if ($err -eq "encryption") { return "  ${label}: 登录信息受加密保护。" }
     return "  ${label}: 读取失败：$err"
 }
 
@@ -493,89 +395,57 @@ function Read-PinterestSessionConfig {
 
     Write-Host ""
     Write-Host "Pinterest 登录态："
-    Write-Host "  支持自动检测：Edge / Chrome / Firefox / Brave / Chromium。"
-    Write-Host "  推荐输入 L，在专用窗口内登录并完成人工验证。"
-    Write-Host "  选择自动检测时才读取系统浏览器中的 Pinterest 登录信息。"
-
-    $openLogin = (Read-Host "输入 L 直接打开专用登录窗口，按 Enter 继续配置或检测").Trim().ToUpperInvariant() -eq "L"
-    if (-not $openLogin -and $ExistingValue -and $ExistingValue.Trim()) {
-        Write-Host "  当前状态：已手动配置 Pinterest Cookie。"
-        $existingChoice = Read-Host "Pinterest 配置 [Enter=保留 / A=重新自动检测 / L=专用登录窗口 / M=重新粘贴 / C=清空]"
-        $existingChoice = $existingChoice.Trim().ToUpperInvariant()
-        switch ($existingChoice) {
-            "" { return $ExistingValue.Trim() }
-            "M" { return (ConvertFrom-SecurePrompt "粘贴 _pinterest_sess（输入时会隐藏）").Trim() }
-            "C" { return "" }
-            "A" { }
-            "L" { $openLogin = $true }
-            default { return $ExistingValue.Trim() }
-        }
+    Write-Host "  按 Enter 先检测日常使用的 Chrome 或默认浏览器，再尝试其他支持的浏览器。"
+    Write-Host "  仅在 Pinterest 联网验证成功后，才把检测到的登录信息保存到本机 .env。"
+    if ($ExistingValue) {
+        Write-Host "  已有本机配置。输入 S 保留，输入 C 清空。"
     }
-
+    $prompt = "按 Enter 自动检测并保存 / L 打开专用登录窗口 / S 跳过 / M 手动粘贴"
+    $allowLogin = $true
     while ($true) {
-        if (-not $openLogin) {
-            $det = Invoke-PinterestDetection $PythonExe
-            Show-PinterestDetection $det
-
-            if ($det["authenticated"]) {
-                $source = [string]$det["source"]
-                if (-not $source) {
-                    $source = "unknown"
-                }
-                $sourceLabel = Get-BrowserLabel $source
-                Write-Host "结果：已读取 Pinterest Cookie（稍后仍会联网验证）" -ForegroundColor Green
-                Write-Host "来源：$sourceLabel"
-                $save = Read-Host "是否保存到本机 .env，避免下次重复读取？[Y/n]"
-                $save = $save.Trim().ToUpperInvariant()
-                if ($save -eq "N" -or $save -eq "NO") {
-                    return ""
-                }
-
-                $fresh = Get-PinterestSessionForSave $PythonExe
-                if ($fresh["authenticated"] -and $fresh["session"]) {
-                    return $fresh["session"].Trim()
-                }
-
-                Write-Host "自动检测成功，但读取 Cookie 值失败。你可以手动粘贴或重试检测。" -ForegroundColor Yellow
-                $fallback = Read-Host "输入 M 手动粘贴；输入 S 跳过；直接 Enter 重试检测"
-                $fallback = $fallback.Trim().ToUpperInvariant()
-                if ($fallback -eq "M") {
-                    return (ConvertFrom-SecurePrompt "粘贴 _pinterest_sess（输入时会隐藏）").Trim()
-                }
-                if ($fallback -eq "S") {
-                    return ""
-                }
-                continue
-            }
-
-            Write-Host "结果：未获取 Pinterest 登录态" -ForegroundColor Yellow
-            Write-Host "Enter = 打开 Pinterest 专用登录窗口"
-            Write-Host "M     = 手动粘贴 _pinterest_sess"
-            Write-Host "S     = 跳过，以后重新运行配置向导"
-            $choice = Read-Host "请选择 [Enter/M/S]"
-            $choice = $choice.Trim().ToUpperInvariant()
-            if ($choice -eq "M") {
-                return (ConvertFrom-SecurePrompt "粘贴 _pinterest_sess（输入时会隐藏）").Trim()
-            }
-            if ($choice -eq "S") {
-                return ""
-            }
+        $choice = (Read-Host $prompt).Trim().ToUpperInvariant()
+        if ($choice -eq "S") { return @{ value = $ExistingValue } }
+        if ($choice -eq "C" -and $ExistingValue) { return @{ value = "" } }
+        if ($choice -eq "M") {
+            return @{ value = (ConvertFrom-SecurePrompt "粘贴 _pinterest_sess（输入时会隐藏）").Trim() }
         }
-        $openLogin = $false
-        Write-Host "正在打开 Pinterest 专用登录窗口，请在窗口内完成登录..." -ForegroundColor Cyan
-        $helper = Invoke-PinterestLoginHelper $PythonExe
-        if ($helper["authenticated"] -and $helper["session"]) {
-            $b = [string]$helper["browser"]
-            if (-not $b) { $b = "unknown" }
-            $label = Get-BrowserLabel $b
-            Write-Host "专用登录窗口已获取并验证 Pinterest 登录态，来源：$label" -ForegroundColor Green
-            return $helper["session"].Trim()
+        if ($choice -eq "L" -and $allowLogin) {
+            Write-Host "请在专用窗口内完成登录和验证，成功后保存到本机。" -ForegroundColor Cyan
+            $helper = Invoke-PinterestLoginHelper $PythonExe
+            if ($helper.authenticated -and $helper.session) {
+                $label = Get-BrowserLabel $helper.browser
+                Write-Host "专用登录窗口已获取并验证 Pinterest 登录态，来源：$label" -ForegroundColor Green
+                return @{ value = $helper.session.Trim(); verified = $true }
+            }
+            Write-Host "专用登录窗口未获取到登录态：$($helper.message)" -ForegroundColor Yellow
+            continue
+        }
+        if ($choice -notin @("", "A")) {
+            Write-Host "请按提示选择，按 Enter 自动检测。"
+            continue
         }
 
-        $msg = [string]$helper["message"]
-        if (-not $msg) { $msg = "unknown_error" }
-        Write-Host "专用登录窗口未获取到登录态：$msg" -ForegroundColor Yellow
-        Write-Host "你可以选择手动粘贴，或按 Enter 重试检测。"
+        Write-Host "正在检测浏览器登录状态并联网验证..."
+        $det = Invoke-PinterestDetection $PythonExe
+        Show-PinterestDetection $det
+        if ($det.authenticated -and $det.status -eq "auth_ok") {
+            $saved = [string](Read-ExistingEnv $EnvPath)["PINTEREST_SESS"]
+            if (-not $saved) { throw "验证通过，但未能从本机配置确认保存结果。" }
+            $label = Get-BrowserLabel $det.source
+            Write-Host "Pinterest 登录已验证，来源：$label" -ForegroundColor Green
+            return @{ value = $saved; verified = $true }
+        }
+        if ($det.message) { Write-Host $det.message -ForegroundColor Yellow }
+        $allowLogin = $det.status -in @("cookie_missing", "unauthenticated", "auth_failed", "cookie_expired")
+        if (-not $allowLogin) {
+            Write-Host "本次未能验证登录状态，未替换本机配置。"
+            $prompt = "Enter 重试检测 / S 跳过"
+            continue
+        }
+        Write-Host "  日常 Chrome 打开时可能锁住资料。Chrome 136 起也不允许调试默认资料目录。"
+        Write-Host "  Pinterest 专用登录窗口使用独立资料，不会接管日常窗口，首次可能需要重新登录。"
+        Write-Host "  优先使用 Chrome，找不到时使用 Edge。"
+        $prompt = "Enter 重试检测 / L 打开专用登录窗口 / S 跳过 / M 手动粘贴"
     }
 }
 
@@ -593,7 +463,8 @@ $pythonExe = Get-PythonExecutable
 
 $ai = Read-AiConfig $existing $existing["DEEPSEEK_SKIP"]
 
-$pinterestSess = Read-PinterestSessionConfig $existing["PINTEREST_SESS"] $pythonExe
+$pinConfig = Read-PinterestSessionConfig $existing["PINTEREST_SESS"] $pythonExe
+$pinterestSess = $pinConfig.value
 
 $lines = @(
     "# Reference Board Finder 本机配置",
@@ -624,7 +495,7 @@ $lines = @(
     "# GPT / OpenAI 模型名称：通常保持默认即可。",
     "OPENAI_MODEL=$($ai.OpenAiModel)",
     "",
-    "# Pinterest 登录 Cookie：可选。配置阶段会自动检测 Edge/Chrome/Firefox/Brave/Chromium。",
+    "# Pinterest 登录 Cookie：可选。按 Enter 优先检测 Chrome 或默认浏览器。",
     "# 自动检测失败时推荐使用 Pinterest 专用登录窗口；仍失败再手动粘贴。",
     "PINTEREST_SESS=$pinterestSess"
 )
@@ -639,46 +510,48 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 Write-Host ""
 Write-Host "配置已保存到 .env"
-Write-Host "正在进行 Pinterest 联网验证（可跳过）："
-$pinterestValidated = $false
-try {
-    $validateRaw = & $pythonExe $PinterestCheckScript --validate --json 2>$null
-    $validateText = ($validateRaw | Out-String).Trim()
-    if ($validateText) {
-        try {
-            $validate = $validateText | ConvertFrom-Json -ErrorAction Stop
-            $vStatus = [string]$validate.status
-            $vMessage = [string]$validate.message
-            if ($validate.authenticated -and $vStatus -eq "auth_ok") {
-                Write-Host "  Pinterest 验证成功：$vStatus" -ForegroundColor Green
-                $pinterestValidated = $true
+$pinterestValidated = [bool]$pinConfig.verified
+if ($pinterestSess -and -not $pinterestValidated) {
+    Write-Host "正在验证本机已有的 Pinterest 登录信息..."
+    try {
+        $validateRaw = & $pythonExe $PinterestCheckScript --validate --json 2>$null
+        $validateText = ($validateRaw | Out-String).Trim()
+        if ($validateText) {
+            try {
+                $validate = $validateText | ConvertFrom-Json -ErrorAction Stop
+                $vStatus = [string]$validate.status
+                $vMessage = [string]$validate.message
+                if ($validate.authenticated -and $vStatus -eq "auth_ok") {
+                    Write-Host "  Pinterest 验证成功：$vStatus" -ForegroundColor Green
+                    $pinterestValidated = $true
+                }
+                else {
+                    if (-not $vStatus) { $vStatus = "unknown" }
+                    if (-not $vMessage) { $vMessage = "验证未通过，可稍后在启动后再检查 /api/pinterest/status" }
+                    Write-Host "  Cookie 已保存，但 Pinterest 联网验证未通过：$vStatus" -ForegroundColor Yellow
+                    Write-Host "  说明：$vMessage"
+                    Write-Host "  这不是最终配置成功。请点击网页右上角 Pinterest 状态重新配置，或重新运行 1_首次配置.bat。"
+                }
             }
-            else {
-                if (-not $vStatus) { $vStatus = "unknown" }
-                if (-not $vMessage) { $vMessage = "验证未通过，可稍后在启动后再检查 /api/pinterest/status" }
-                Write-Host "  Cookie 已保存，但 Pinterest 联网验证未通过：$vStatus" -ForegroundColor Yellow
-                Write-Host "  说明：$vMessage"
-                Write-Host "  这不是最终配置成功。请点击网页右上角 Pinterest 状态重新配置，或重新运行 1_首次配置.bat。"
+            catch {
+                Write-Host "  Pinterest 验证输出无法解析，稍后可运行 scripts/check_pinterest_auth.py --validate --json" -ForegroundColor Yellow
             }
         }
-        catch {
-            Write-Host "  Pinterest 验证输出无法解析，稍后可运行 scripts/check_pinterest_auth.py --validate --json" -ForegroundColor Yellow
+        else {
+            Write-Host "  Pinterest 验证未返回内容，稍后可在启动后查看 /api/pinterest/status" -ForegroundColor Yellow
         }
     }
-    else {
-        Write-Host "  Pinterest 验证未返回内容，稍后可在启动后查看 /api/pinterest/status" -ForegroundColor Yellow
+    catch {
+        Write-Host "  Pinterest 验证失败：$($_.Exception.GetType().Name)" -ForegroundColor Yellow
     }
-}
-catch {
-    Write-Host "  Pinterest 验证失败：$($_.Exception.GetType().Name)" -ForegroundColor Yellow
 }
 Write-Host "下一步："
 if ($pinterestValidated) {
-    Write-Host "  1. Pinterest 已验证，可启动工具使用。"
+    Write-Host "  Pinterest 已验证，可启动工具使用。"
 }
 else {
     Write-Host "  1. Pinterest 未完成有效验证，工具仍会启动，但会自动降级到其他图源。"
     Write-Host "  2. 进入网页后可点击右上角 Pinterest 状态重新打开配置。"
 }
-Write-Host "  3. 双击 2_启动工具.bat，或运行 start.bat。"
+Write-Host "  双击 2_启动工具.bat，或运行 start.bat。"
 Write-Host ""

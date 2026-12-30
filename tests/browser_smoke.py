@@ -103,6 +103,16 @@ def check(temp):
         )
         page.set_viewport_size({"width": 1280, "height": 860})
         page.goto("http://testserver/")
+        for state, label in [
+            ("endpoint_changed", "Pinterest 接口返回 404"),
+            ("unauthenticated", "Pinterest 尚未登录"),
+            ("auth_failed", "Pinterest 需检查登录或验证"),
+        ]:
+            page.evaluate(
+                "state => { appStatus = {pinterest: {status: state}}; renderPinterestStatus(); }",
+                state,
+            )
+            assert page.locator("#pinterest-status-text").inner_text() == label
         page.locator("#chip-ai").click()
         assert page.locator(".ai-provider-tab").count() == 3
         page.locator("#ai-config-close").click()

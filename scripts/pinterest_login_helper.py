@@ -9,7 +9,6 @@ import socket
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -17,11 +16,21 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE_DIR = ROOT / "data" / "browser_profile" / "pinterest_login"
-BROWSER_PREFS = ("edge", "chrome")
 PINTEREST_URL = "https://www.pinterest.com/"
+ANONYMOUS_WAIT = "等待在浏览器窗口中完成登录（检测到匿名会话，尚未登录）"
+LOGIN_PENDING = {"auth_failed", "cookie_expired", "unauthenticated"}
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+
+class LoginError(Exception):
+    """Actionable, safe to show in the wizard."""
+
+
+def _profile_dir(browser: str) -> Path:
+    # Keep existing Edge profiles separate from Chrome data.
+    return PROFILE_DIR.with_name("pinterest_login_chrome") if browser == "chrome" else PROFILE_DIR
 
 
 def _log(message: str = "") -> None:
@@ -58,9 +67,9 @@ def get_browser_label(browser: Optional[str]) -> str:
 
 
 def _browser_candidates() -> Dict[str, List[Path]]:
-    local = Path(str(Path.home())) / "AppData" / "Local"
-    program_files = Path(str(Path("C:/Program Files")))
-    program_files_x86 = Path(str(Path("C:/Program Files (x86)")))
+    local = Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    program_files = Path(os.getenv("ProgramFiles") or "C:/Program Files")
+    program_files_x86 = Path(os.getenv("ProgramFiles(x86)") or "C:/Program Files (x86)")
     return {
         "edge": [
             local / "Microsoft" / "Edge" / "Application" / "msedge.exe",
@@ -75,8 +84,12 @@ def _browser_candidates() -> Dict[str, List[Path]]:
     }
 
 
-def find_browser_executable(preferred: Iterable[str] = BROWSER_PREFS) -> Tuple[Optional[str], Optional[Path]]:
+def find_browser_executable(preferred: Optional[Iterable[str]] = None) -> Tuple[Optional[str], Optional[Path]]:
+    from app.pinterest_auth import browser_order
+
     candidates = _browser_candidates()
+    if preferred is None:
+        preferred = [name for name in browser_order() if name in candidates]
     for name in preferred:
         for exe in candidates.get(name, []):
             if exe.exists():
@@ -109,18 +122,11 @@ def extract_pinterest_session_from_cookies(cookies: Iterable[Dict[str, Any]]) ->
     return ""
 
 
-def has_pinterest_domain_cookie(cookies: Iterable[Dict[str, Any]]) -> bool:
-    for cookie in cookies:
-        domain = str(cookie.get("domain", "")).lower()
-        if "pinterest.com" in domain:
-            return True
-    return False
-
-
 def extract_pinterest_session_from_profile(
     browser_name: str,
-    profile_dir: Path = PROFILE_DIR,
+    profile_dir: Optional[Path] = None,
 ) -> str:
+    profile_dir = profile_dir or _profile_dir(browser_name)
     cookie_file = profile_dir / "Default" / "Network" / "Cookies"
     key_file = profile_dir / "Local State"
     if not cookie_file.exists() or not key_file.exists():
@@ -161,53 +167,19 @@ def validate_pinterest_session_value(session: str) -> Tuple[bool, str, str]:
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
 
-    old_session = os.environ.get("PINTEREST_SESS")
-    old_enabled = os.environ.get("PINTEREST_ENABLED")
-    config_module = None
-    missing = object()
-    old_config_session = missing
-    old_config_enabled = missing
     try:
-        os.environ["PINTEREST_SESS"] = value
-        os.environ["PINTEREST_ENABLED"] = "1"
-        captured = io.StringIO()
-        with contextlib.redirect_stdout(captured):
-            from app import config as app_config
+        with contextlib.redirect_stdout(io.StringIO()):
+            from app import config
             from app.adapters.pinterest import PinterestAdapter
 
-            config_module = app_config
-            old_config_session = getattr(app_config, "PINTEREST_SESS", missing)
-            old_config_enabled = getattr(app_config, "PINTEREST_ENABLED", missing)
-            app_config.PINTEREST_SESS = value
-            app_config.PINTEREST_ENABLED = True
-            adapter = PinterestAdapter()
-            result = asyncio.run(adapter.probe_auth(force=True, max_age_sec=0))
+            previous = config.PINTEREST_SESS
+            try:
+                config.PINTEREST_SESS = value
+                result = asyncio.run(PinterestAdapter().probe_auth(force=True, max_age_sec=0))
+            finally:
+                config.PINTEREST_SESS = previous
     except Exception as exc:
         return False, type(exc).__name__, "Pinterest 联网验证失败。"
-    finally:
-        if config_module is not None:
-            if old_config_session is missing:
-                try:
-                    delattr(config_module, "PINTEREST_SESS")
-                except Exception:
-                    pass
-            else:
-                config_module.PINTEREST_SESS = old_config_session
-            if old_config_enabled is missing:
-                try:
-                    delattr(config_module, "PINTEREST_ENABLED")
-                except Exception:
-                    pass
-            else:
-                config_module.PINTEREST_ENABLED = old_config_enabled
-        if old_session is None:
-            os.environ.pop("PINTEREST_SESS", None)
-        else:
-            os.environ["PINTEREST_SESS"] = old_session
-        if old_enabled is None:
-            os.environ.pop("PINTEREST_ENABLED", None)
-        else:
-            os.environ["PINTEREST_ENABLED"] = old_enabled
 
     status = str(result.get("status") or "")
     message = str(result.get("message") or "")
@@ -216,7 +188,8 @@ def validate_pinterest_session_value(session: str) -> Tuple[bool, str, str]:
 
 def fetch_debug_targets(port: int, timeout: float = 2.0) -> List[Dict[str, Any]]:
     req = urllib.request.Request(f"http://127.0.0.1:{port}/json")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=timeout) as resp:
         payload = resp.read().decode("utf-8", errors="replace")
     data = json.loads(payload)
     if isinstance(data, list):
@@ -256,6 +229,7 @@ def get_cookies_via_cdp(websocket_url: str, timeout: float = 4.0) -> List[Dict[s
         websocket_url,
         timeout=timeout,
         suppress_origin=True,
+        http_no_proxy=["127.0.0.1", "localhost", "::1"],
     )
     try:
         cdp_call(ws, 1, "Network.enable")
@@ -281,84 +255,94 @@ def wait_for_pinterest_session(
     port: int,
     timeout_sec: int = 300,
     poll_interval: float = 2.0,
-    browser_name: str = "edge",
+    browser_name: str = "chrome",
     initial_session: str = "",
 ) -> str:
     max_checks = max(1, int(timeout_sec / poll_interval))
     baseline_session = str(initial_session or "").strip()
     rejected_sessions = set()
+    anonymous_reported = False
+    disconnects = 0
+    communication_errors = 0
+    deadline = time.monotonic() + timeout_sec
 
     def accept_candidate(candidate: str, check_no: int, source_label: str) -> str:
+        nonlocal anonymous_reported
         session = str(candidate or "").strip()
         if not session:
             return ""
-        if session == baseline_session:
-            _log(
-                f"[检测 {check_no}/{max_checks}] 检测到旧登录 Cookie，等待你在专用窗口完成重新登录..."
-            )
-            return ""
         if session in rejected_sessions:
+            return ""
+        if session == baseline_session:
+            rejected_sessions.add(session)
             return ""
         ok, status, message = validate_pinterest_session_value(session)
         if ok:
             _log(f"[检测 {check_no}/{max_checks}] 已验证 Pinterest 登录态，来源：{source_label}")
             return session
+        if status not in LOGIN_PENDING:
+            raise LoginError(message or "Pinterest 联网验证中断，请检查代理或网络后重试。")
         rejected_sessions.add(session)
-        detail = status or "auth_failed"
-        if message:
-            detail = f"{detail}：{message}"
-        _log(f"[检测 {check_no}/{max_checks}] 读取到 Cookie，但联网验证未通过（{detail}）")
+        if status == "unauthenticated":
+            if not anonymous_reported:
+                _log(ANONYMOUS_WAIT)
+                anonymous_reported = True
+        else:
+            _log(message or "请在专用窗口完成登录和验证。")
         return ""
 
     for idx in range(max_checks):
+        if time.monotonic() >= deadline:
+            break
         check_no = idx + 1
-        cdp_failed = False
         try:
-            targets = fetch_debug_targets(port)
-            target = choose_target(targets)
-            if target:
-                try:
-                    cookies = get_cookies_via_cdp(str(target["webSocketDebuggerUrl"]))
-                    session = extract_pinterest_session_from_cookies(cookies)
-                    if session:
-                        accepted = accept_candidate(session, check_no, "专用登录窗口")
-                        if accepted:
-                            return accepted
-                    if session:
-                        pass
-                    elif has_pinterest_domain_cookie(cookies):
-                        _log(f"[检测 {check_no}/{max_checks}] 已检测到 pinterest.com cookie，但未找到登录 cookie")
-                    else:
-                        _log(f"[检测 {check_no}/{max_checks}] 未检测到 _pinterest_sess")
-                except Exception as exc:
-                    cdp_failed = True
-                    _log(f"[检测 {check_no}/{max_checks}] CDP 检测失败：{type(exc).__name__}，尝试读取专用 Profile")
+            target = choose_target(fetch_debug_targets(port))
+            disconnects = 0
+        except (OSError, ValueError):
+            disconnects += 1
+            target = None
+            if disconnects == 1:
+                _log("无法连接本机专用窗口，请保持窗口打开，检查本机调试端口是否被拦截。")
+
+        if target:
+            try:
+                cookies = get_cookies_via_cdp(str(target["webSocketDebuggerUrl"]))
+            except Exception:
+                communication_errors += 1
+                if communication_errors == 1:
+                    _log("本机专用窗口通信失败，请保持窗口打开。正在检查专用浏览器资料。")
             else:
-                _log(f"[检测 {check_no}/{max_checks}] 未检测到 _pinterest_sess")
-        except Exception as exc:
-            cdp_failed = True
-            _log(f"[检测 {check_no}/{max_checks}] 检测失败：{type(exc).__name__}")
+                communication_errors = 0
+                session = extract_pinterest_session_from_cookies(cookies)
+                if session:
+                    accepted = accept_candidate(session, check_no, "专用登录窗口")
+                    if accepted:
+                        return accepted
+                elif idx == 0:
+                    _log("等待你在专用窗口完成 Pinterest 登录和验证。")
 
-        profile_session = extract_pinterest_session_from_profile(browser_name)
-        if profile_session:
-            suffix = "（CDP 不可用，已改用专用 Profile）" if cdp_failed else "（专用 Profile）"
-            accepted = accept_candidate(profile_session, check_no, f"专用登录窗口{suffix}")
-            if accepted:
-                return accepted
-
+        if not target or communication_errors:
+            profile_session = extract_pinterest_session_from_profile(browser_name)
+            if profile_session:
+                accepted = accept_candidate(profile_session, check_no, "专用浏览器资料")
+                if accepted:
+                    return accepted
+        if disconnects >= 3 or communication_errors >= 3:
+            raise LoginError("本机专用窗口已断开。请重新打开专用窗口并保持打开，检查本机调试端口是否被拦截。")
         if idx < max_checks - 1:
-            time.sleep(poll_interval)
+            time.sleep(min(poll_interval, max(0, deadline - time.monotonic())))
     return ""
 
 
 def launch_login_browser(browser_name: str, browser_exe: Path, port: int) -> subprocess.Popen:
-    PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    profile = _profile_dir(browser_name)
+    profile.mkdir(parents=True, exist_ok=True)
     args = [
         str(browser_exe),
         f"--remote-debugging-port={port}",
         "--remote-debugging-address=127.0.0.1",
         f"--remote-allow-origins=http://127.0.0.1:{port},http://localhost:{port}",
-        f"--user-data-dir={PROFILE_DIR}",
+        f"--user-data-dir={profile}",
         "--no-first-run",
         "--no-default-browser-check",
         "--new-window",
@@ -375,7 +359,7 @@ def run_helper(timeout_sec: int = 300) -> Dict[str, Any]:
             authenticated=False,
             source="login_helper",
             browser=None,
-            message="未找到 Edge 或 Chrome，可改用手动粘贴 PINTEREST_SESS。",
+            message="未找到 Chrome 或 Edge，可改用手动粘贴 PINTEREST_SESS。",
         )
 
     port = find_free_port()
@@ -401,16 +385,16 @@ def run_helper(timeout_sec: int = 300) -> Dict[str, Any]:
                     message="已验证并复用专用 Profile 中的 Pinterest 登录态。",
                     session=initial_session,
                 )
-            detail = status or "auth_failed"
-            if message:
-                detail = f"{detail}：{message}"
-            _log(f"专用 Profile 中存在旧 Cookie，但验证未通过（{detail}）。")
+            if status not in LOGIN_PENDING:
+                raise LoginError(message or "Pinterest 联网验证中断，请检查代理或网络后重试。")
+            if status == "unauthenticated":
+                _log(ANONYMOUS_WAIT)
+            else:
+                _log(message or "请在专用窗口完成登录和验证。")
         _log("正在启动 Pinterest 专用登录窗口...")
         _log(f"浏览器：{get_browser_label(browser_name)}")
-        _log(f"专用 Profile：{PROFILE_DIR.relative_to(ROOT).as_posix()}")
+        _log(f"专用 Profile：{_profile_dir(browser_name).relative_to(ROOT).as_posix()}")
         _log(f"调试端口：{port}")
-        if initial_session:
-            _log("检测到专用 Profile 中已有旧 Cookie，本轮会等待新的有效登录验证。")
         _log("")
         proc = launch_login_browser(browser_name, browser_exe, port)
         _log("正在连接专用窗口...")
@@ -419,7 +403,7 @@ def run_helper(timeout_sec: int = 300) -> Dict[str, Any]:
         else:
             _log("未能立即连接专用窗口，将继续尝试检测登录态。")
         _log("")
-        _log("请在右侧 Pinterest 窗口完成登录。")
+        _log("请在专用窗口完成 Pinterest 登录和验证。")
         _log("工具会每 2 秒自动检测一次登录态，最长等待 5 分钟。")
         _log("")
         session = wait_for_pinterest_session(
@@ -442,6 +426,8 @@ def run_helper(timeout_sec: int = 300) -> Dict[str, Any]:
             browser=browser_name,
             message="等待登录超时。请确认已在专用窗口完成 Pinterest 登录。",
         )
+    except LoginError as exc:
+        return _json_result(False, "login_helper", browser_name, str(exc))
     except Exception as exc:
         return _json_result(
             authenticated=False,
@@ -473,7 +459,7 @@ def main() -> int:
             from app.config import update_dotenv_values
             update_dotenv_values({"PINTEREST_SESS": result["session"]})
         output = {key: result.get(key) for key in ("authenticated", "source", "browser", "message")}
-        print(json.dumps(output, ensure_ascii=False))
+        print(json.dumps(output))
         return 0 if bool(result.get("authenticated")) else 2
     except Exception as exc:
         print(

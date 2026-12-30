@@ -11,6 +11,7 @@ from .config import UserError
 from .adapters.local import LocalAdapter, checked_image
 from .adapters.pinterest import PinterestAdapter
 from .db import connect
+from .runtime_status import ENDPOINT_CHANGED_MESSAGE, STATUS_ENDPOINT_CHANGED
 
 Label = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
@@ -145,6 +146,10 @@ async def import_images(board_id: int, files: list[str], category: str, reason: 
 
 
 def search_problem(status: str) -> dict:
+    if status == STATUS_ENDPOINT_CHANGED:
+        return {"status": status, "action": "stop", "message": ENDPOINT_CHANGED_MESSAGE}
+    if status == "parser_error":
+        return {"status": status, "action": "stop", "message": "Pinterest 响应无法识别，已停止检索。"}
     if status == "rate_limited":
         return {
             "status": status,

@@ -41,11 +41,15 @@
 
 ## Pinterest 配置优先路径
 
-1. 运行 configure.bat，在 Pinterest 步骤输入 L。
-2. 在可见的 Edge 或 Chrome 专用登录窗口亲自登录并完成验证。也可选择检测已经登录的系统浏览器。
-3. 向导在本机保存并验证。验证失败后由用户重新打开配置，禁止通过自动重试规避验证。
+1. 运行 configure.bat，在 Pinterest 步骤按 Enter。向导优先检测 Chrome 或系统默认浏览器，再尝试其他支持的浏览器。检测到登录信息后联网验证，只有返回 `auth_ok` 才会把自动检测的结果保存到本机 .env。输入 S 可以跳过并保留已有配置。
+2. 提示文件被占用时，完全退出 Chrome 后按 Enter 重试。如果提示受加密保护，可能是 [Windows 上的应用绑定加密](https://security.googleblog.com/2024/07/improving-security-of-chrome-cookies-on.html)。关闭 Chrome 无法解除加密。无需提权或关闭安全功能。
+3. 在 Pinterest 步骤也可直接输入 L 打开专用登录窗口，跳过日常浏览器检测。优先使用 Chrome，找不到时使用 Edge。在可见窗口亲自登录并完成验证，保持窗口打开。日常浏览器会锁定正在使用的资料，[Chrome 136 起也不允许调试默认资料目录](https://developer.chrome.com/blog/remote-debugging-port)。专用窗口使用独立资料，首次可能需要重新登录。
 
-注意：读取到 `_pinterest_sess` 只代表浏览器里存在 Cookie，不代表 Pinterest 已接受该登录态。只有联网验证返回 `auth_ok` 才算配置成功。如果专用登录窗口里残留了旧 Cookie，工具会先验证它；验证失败时会继续等待你重新登录，不再提前报成功。
+读取到 `_pinterest_sess` 只代表浏览器里存在 Cookie。只有联网验证返回 `auth_ok`，才能确认 Pinterest 接受了这次登录。保存成功后，直接运行 2_启动工具.bat 即可。登录过期、主动退出或平台要求重新验证时，才需要再次登录。
+
+联网超时请检查代理或网络。验证和搜索使用 HTTPX，优先沿用 HTTPS_PROXY 或 ALL_PROXY，遵守 NO_PROXY。Windows 可使用已启用的系统手动代理。仅设置 PAC 脚本时无法保证自动继承。专用窗口的本机通信直接走回环地址。如果提示本机窗口断开，请重新打开专用窗口并保持打开。
+
+只检查 Chrome 默认资料是否被占用，可运行 `.\.venv\Scripts\python.exe scripts/check_pinterest_auth.py --chrome-status --json`。此检查不读取文件内容，`available` 仅表示可打开文件，不能证明登录有效。
 
 手动验证命令：
 
@@ -59,7 +63,9 @@
 - `cookie_missing`：没有 `PINTEREST_SESS`
 - `cookie_loaded`：Cookie 已读取，待验证
 - `auth_ok`：登录态有效
-- `auth_failed`：登录态无效
+- `unauthenticated` 表示尚未登录。专用窗口会继续等待本人完成登录。
+- `auth_failed` 表示访问被拒绝或需要检查登录与验证。
+- `endpoint_changed` 表示接口返回 404，路径可能已变化，重复登录无法确认原因。
 - `cookie_expired`：Cookie 可能过期
 - `network_error`：网络失败
 - `parser_error`：返回结构变化

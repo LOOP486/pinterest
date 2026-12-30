@@ -7,7 +7,7 @@ Reference Board Finder - 解压后先看这里
   - 可选 DeepSeek、Claude 或 GPT。
   - 没有 DeepSeek API Key 也可以继续使用本地关键词扩展。
   - 只有明确选择“只用原始输入”时，才会完全跳过关键词扩展。
-  - Pinterest 步骤输入 L，在专用窗口亲自登录和验证。
+  - Pinterest 步骤按 Enter 自动检测 Chrome 或默认浏览器。需要人工登录时再输入 L。
 
 第二步：双击 2_启动工具.bat
   - 第一次会自动安装依赖。

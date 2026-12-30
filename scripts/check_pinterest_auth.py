@@ -10,21 +10,38 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.pinterest_auth import detect_pinterest_session
+from app.pinterest_auth import chrome_access_status, detect_pinterest_session
 
 
-def _validate_pinterest_auth() -> dict:
+def _validate_pinterest_auth(candidate=None) -> dict:
+    from app import config
     from app.adapters.pinterest import PinterestAdapter
-    from app.config import reload_runtime_config_from_env
 
-    reload_runtime_config_from_env()
-    return asyncio.run(PinterestAdapter().probe_auth(force=True, max_age_sec=0))
+    config.reload_runtime_config_from_env()
+    previous = config.PINTEREST_SESS
+    try:
+        if candidate is not None:
+            config.PINTEREST_SESS = candidate
+        return asyncio.run(PinterestAdapter().probe_auth(force=True, max_age_sec=0))
+    finally:
+        config.PINTEREST_SESS = previous
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", action="store_true", dest="as_json")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--chrome-status",
+        action="store_true",
+        help="Check default profile access only, without reading data.",
+    )
+    mode.add_argument(
+        "--detect-validate",
+        action="store_true",
+        help="Validate the detected browser session before optional saving.",
+    )
+    mode.add_argument(
         "--validate",
         action="store_true",
         dest="validate",
@@ -34,44 +51,59 @@ def main() -> int:
         "--save-local", action="store_true", help="Save detected session locally."
     )
     args = parser.parse_args()
+    # Saving a detected candidate always requires online verification.
+    if args.save_local and not args.validate and not args.chrome_status:
+        args.detect_validate = True
 
     try:
-        if args.validate:
-            from app.runtime_status import STATUS_AUTH_OK
+        if args.chrome_status:
+            status = chrome_access_status()
+            print(
+                json.dumps({"status": status, "source": "chrome"})
+                if args.as_json
+                else status
+            )
+            return 0 if status == "available" else 2
 
-            with contextlib.redirect_stdout(io.StringIO()):
+        detected = {}
+        with contextlib.redirect_stdout(io.StringIO()):
+            if not args.validate:
+                detected = detect_pinterest_session()
+            candidate = detected.get("session")
+            if args.validate:
                 result = _validate_pinterest_auth()
-            safe_payload = {
-                "authenticated": bool(result.get("authenticated")),
-                "status": result.get("status"),
-                "message": result.get("message"),
-                "source": result.get("source"),
-                "last_error_code": result.get("last_error_code"),
-                "last_http_status": result.get("last_http_status"),
-            }
-            ok = safe_payload.get("status") == STATUS_AUTH_OK
-        else:
-            result = detect_pinterest_session()
-            if args.save_local and result.get("authenticated"):
-                from app.config import update_dotenv_values
+            elif args.detect_validate and candidate:
+                result = _validate_pinterest_auth(candidate)
+            else:
+                result = detected
 
-                update_dotenv_values({"PINTEREST_SESS": result["session"]})
-            safe_payload = {
-                "authenticated": bool(result.get("authenticated")),
-                "source": result.get("source"),
-                "attempts": result.get("attempts") or [],
-            }
-            ok = bool(safe_payload.get("authenticated"))
+        ok = bool(result.get("authenticated"))
+        safe_payload = {
+            "source": detected.get("source") or result.get("source"),
+            "attempts": detected.get("attempts") or [],
+            "status": result.get("status") or "cookie_missing",
+        }
+        if args.validate or args.detect_validate:
+            ok = ok and result.get("status") == "auth_ok"
+            for field in ("status", "message", "last_error_code", "last_http_status"):
+                safe_payload[field] = result.get(field)
+            if not args.validate and not candidate:
+                safe_payload["status"] = "cookie_missing"
+        safe_payload["authenticated"] = ok
+        if args.save_local and ok and candidate:
+            from app.config import update_dotenv_values
+
+            update_dotenv_values({"PINTEREST_SESS": candidate})
 
         if args.as_json:
-            print(json.dumps(safe_payload, ensure_ascii=False))
+            print(json.dumps(safe_payload))
         else:
             print(
                 "authenticated={0} source={1}".format(
                     safe_payload["authenticated"], safe_payload["source"] or "none"
                 )
             )
-            if args.validate:
+            if args.validate or args.detect_validate:
                 print(
                     json.dumps(
                         {
